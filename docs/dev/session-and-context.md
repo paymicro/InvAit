@@ -45,6 +45,33 @@ already has a `Result` is never touched.
 A tool call with an empty `Id` cannot be stubbed: `PrepareMessages` cannot pair it with a `tool`
 message. It stays orphaned. Only the source can fix it (every real API supplies an id).
 
+### Argument values are REPLAYED, not just displayed
+
+`ToolCall.Function.Arguments` is a transcript: the same string is stored in the session, rendered in an
+approval card, and sent back to the model on every later turn. `AfMessageMapper.ParseArguments` turns
+it into a dictionary (`JsonUtils.DeserializeParameters` → `ConvertJsonElement`), and each transport
+serialises that dictionary again on the way out (`AfChatCompletionsClient.ConvertMessages`,
+`AfResponsesClient.ConvertMessages`), so the round trip has to be lossless for JSON values:
+
+| Rule | Failure it prevents |
+|------|--------------------|
+| A JSON `null` stays `null` (`JsonUtils.ConvertJsonElement`) | it used to become `string.Empty`, so a correct first call (`"startLine": null`) was replayed as `"startLine": ""`; the model copied its own call and the host refused it — `received the string ""` — from the second turn on |
+| An empty string stays `""` | `""` is a VALUE the host reads and refuses; folding it into "absent" would answer with the whole file instead of saying the spelling is wrong |
+| The KEY survives an explicit `null` | `startLine`/`lineCount` sit in the nested `required` list (strict mode), so a replayed call without them violates the schema the tool was declared with |
+| Rebuilding a payload (`WithToolTimeout`) keeps both | the helper copies the model's arguments and adds `timeoutMs` for the HOST (never for the transcript), so a fold there would send the host a call the model did not make |
+
+`ParseArguments` has a second path for arguments that do not parse (truncated at save): it goes through
+`DeserializePartialAnonymousType`, which is System.Text.Json and therefore preserves `null` on its own.
+
+The distinction is a CONTRACT, not a display nuance: the schema offers `int?` → `["integer","null"]`
+precisely so the model can say "no range" without inventing a sentinel, and both hosts collapse
+`null`, `0` and a negative value to ONE normalised number for `startLine`/`lineCount`
+(`ReadFilesPayload.TryParse`, `fileOps.ts`) — a negative `approximateLine` is still a hint. Anything
+that rewrites arguments on their way through the UI keeps `null` a `null`; there are exactly two such
+rewriters, `JsonUtils.ConvertJsonElement` and `SchemaProcessor.ConvertValueBySchema` (the MCP channel,
+which folded `null` into `""` for `"string"`-typed properties and so sent an MCP server an empty string
+where the model had said null).
+
 ## Compression
 
 `CompressSessionAsync(session, capture, ct)` collapses a slice of the history into one LLM summary.
@@ -91,6 +118,15 @@ Reasoning tokens are excluded from `TotalTokens` (they are not resent) and inclu
 
 `UsageInfo.TotalTokens` from the provider is the whole context, so `CaptureUsage` **assigns**
 `session.TotalTokens` rather than accumulating. Any code that adds to it would double-count.
+
+Three things read this number, so changing the rule above changes all of them: the
+context-consumption badge (it reports "how full the context is"), the compression gate
+(`TotalTokens > TokensToCompress`, in the main loop and in a branch) and `MaxTokensPerSubAgent`. The
+last two agree on the meaning — which is why the sub-agent budget is a **context-size ceiling, not a
+spend counter**: twenty turns at 9k against a 10k budget are never stopped, because a stop can only
+act on the size of the next request. Compression re-arming the number is what lets a branch keep
+going after it has compacted its own history
+([agent-turn-loop.md](agent-turn-loop.md#the-three-limits-of-a-branch)).
 
 ## System prompt cache
 

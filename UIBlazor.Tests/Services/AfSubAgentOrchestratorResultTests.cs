@@ -311,8 +311,9 @@ public class AfSubAgentOrchestratorResultTests
 
     /// <summary>
     /// The per-branch TIME LIMIT is a graceful completion, not a failure: the branch reports the
-    /// limit as its answer, and since it produces no text of its own the report carries no
+    /// limit for the parent agent, and since it produces no text of its own the report carries no
     /// "Last response" tail (it used to say "(Sub-agent returned an empty response.)" there).
+    /// The report is the trailer every limit shares, with the numbers of the RUN.
     /// </summary>
     [Fact(Timeout = 30000)]
     public async Task ExecuteAsync_BranchHitsTimeLimit_ReportsTheLimitWithoutAnEmptyTail()
@@ -349,9 +350,12 @@ public class AfSubAgentOrchestratorResultTests
         var branch = Assert.Single(toolCall.SubAgents!);
         Assert.Equal(SubAgentStatus.Completed, branch.Status);
         Assert.True(result.Success);
-        Assert.StartsWith("Sub-agent exceeded execution time limit", result.Result);
-        // A space before the budget note, and no "Last response: (Sub-agent returned an empty
-        // response.)" invented for a branch that never spoke.
+        Assert.StartsWith("(Sub-agent stopped at its time limit:", result.Result);
+        Assert.Contains(" of 1 seconds used", result.Result);
+        Assert.Equal(SubAgentStopReason.TimeLimit, branch.StopReason);
+        Assert.Equal(1, branch.TimeLimitSeconds);
+        // No "Last response: (Sub-agent returned an empty response.)" invented for a branch that
+        // never spoke.
         Assert.DoesNotContain("Last response:", result.Result);
         Assert.DoesNotContain(")).", result.Result);
     }

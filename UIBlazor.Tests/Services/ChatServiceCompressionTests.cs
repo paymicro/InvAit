@@ -117,6 +117,12 @@ public class ChatServiceCompressionTests
         Assert.Contains("## Goal", summary.Content);
         Assert.NotEmpty(summary.Segments);
 
+        // The summary is an Assistant message WITH content, i.e. indistinguishable from an answer
+        // unless it is marked. Reading "what did the agent say" would otherwise be able to return
+        // the summarizer's own prose - a sub-agent branch reported exactly that to its parent as the
+        // deliverable of a task that produced nothing.
+        Assert.True(summary.IsCompressedSummary);
+
         Assert.Same(original[0], messages[0]);
         Assert.Same(original[1], messages[1]);
         Assert.Same(original[2], messages[2]);

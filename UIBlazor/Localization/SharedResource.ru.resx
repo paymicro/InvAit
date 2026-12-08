@@ -543,6 +543,21 @@
   <data name="SubAgentAllTools" xml:space="preserve">
     <value>Все инструменты</value>
   </data>
+  <data name="ToolCalls" xml:space="preserve">
+    <value>Вызовы инструментов</value>
+  </data>
+  <data name="SubAgentStoppedEarly" xml:space="preserve">
+    <value>Остановлен досрочно</value>
+  </data>
+  <data name="SubAgentStoppedIterationLimit" xml:space="preserve">
+    <value>Достигнут лимит итераций: {0} из {1} ходов.</value>
+  </data>
+  <data name="SubAgentStoppedTokenBudget" xml:space="preserve">
+    <value>Исчерпан бюджет токенов: {0} из {1}.</value>
+  </data>
+  <data name="SubAgentStoppedTimeLimit" xml:space="preserve">
+    <value>Истекло время выполнения: {0} из {1} секунд.</value>
+  </data>
   <data name="SubagentRestrinctions" xml:space="preserve">
     <value>Ограничения для субагентов</value>
   </data>

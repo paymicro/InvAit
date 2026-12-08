@@ -372,7 +372,8 @@ public class ChatService(
         {
             Content = summaryContent,
             Role = ChatMessageRole.Assistant,
-            IsExpanded = true
+            IsExpanded = true,
+            IsCompressedSummary = true
         };
 
         // Assistant messages are rendered from Segments ONLY: a summary without them showed up

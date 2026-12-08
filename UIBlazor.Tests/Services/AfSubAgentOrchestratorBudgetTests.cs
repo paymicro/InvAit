@@ -7,9 +7,15 @@ using WireMock.Server;
 namespace UIBlazor.Tests.Services;
 
 /// <summary>
-/// MaxTokensPerSubAgent budget: a branch that exceeds the budget (session.TotalTokens &gt; budget)
-/// still reports its answer, but the delegate_task result carries a
-/// "(Token budget exceeded: ...)" warning for the parent agent. budget = 0 disables the check.
+/// MaxTokensPerSubAgent budget: a branch whose session exceeded the budget STOPS at the next turn
+/// boundary and names the limit for the parent agent ("stopped at its token budget: X of Y tokens
+/// used"). budget = 0 disables the check.
+/// <para>
+/// The stop is a BOUNDARY check, not a post-mortem: a branch that crosses the budget on the turn
+/// that also finishes it is not relabelled - nothing was prevented, so there is nothing to report.
+/// That half lives here (an adapter-driven single turn); the stop itself is proven in
+/// <see cref="AfSubAgentOrchestratorLoopTests"/> where the turn script can produce many turns.
+/// </para>
 /// </summary>
 public class AfSubAgentOrchestratorBudgetTests : IDisposable
 {
@@ -103,14 +109,20 @@ public class AfSubAgentOrchestratorBudgetTests : IDisposable
             toolCall,
             TestContext.Current.CancellationToken);
 
-        // The branch itself completes successfully - the warning is appended, not a failure.
+        // The branch itself completes successfully - a limit is not a failure.
         var branch = Assert.Single(toolCall.SubAgents!);
         Assert.Equal(SubAgentStatus.Completed, branch.Status);
         Assert.True(result.Success);
 
-        // The answer is still reported, with the budget warning appended for the parent agent.
-        Assert.Contains("Hello world!", result.Result);
-        Assert.Contains("Token budget exceeded", result.Result);
+        // The budget is crossed by the ONE turn the branch needed, so it stopped nothing: the run
+        // ended on its own answer. Reporting "stopped at its token budget" here would be a lie -
+        // the parent reads only the answer, while the header badge (TotalTokens / TokenBudget)
+        // still shows what the branch cost.
+        Assert.Equal(SubAgentStopReason.None, branch.StopReason);
+        Assert.Equal(1, branch.TokenBudget);
+        Assert.True(branch.TotalTokens > branch.TokenBudget);
+
+        Assert.Equal("Hello world!", result.Result);
     }
 
     [Fact(Timeout = 20000)]
@@ -133,6 +145,7 @@ public class AfSubAgentOrchestratorBudgetTests : IDisposable
         Assert.True(result.Success);
 
         Assert.Contains("Hello world!", result.Result);
-        Assert.DoesNotContain("Token budget exceeded", result.Result);
+        Assert.Equal(SubAgentStopReason.None, branch.StopReason);
+        Assert.Equal(0, branch.TokenBudget);
     }
 }

@@ -103,6 +103,69 @@ public class AfAgentFrameworkTests
         Assert.Equal("a.cs", fcc.Arguments?["filePath"]?.ToString());
     }
 
+    /// <summary>
+    /// A JSON <c>null</c> argument must be REPLAYED as <c>null</c>.
+    /// <para>
+    /// This is the seam the defect lived in: <c>BuildWire</c> rebuilds every turn's request from the
+    /// session through this mapper, so while <c>JsonUtils.DeserializeParameters</c> folded <c>null</c>
+    /// into <c>string.Empty</c> a correct first call came back to the model as <c>"startLine": ""</c>.
+    /// The model then repeated its own call, and the host — which reads an empty string as a VALUE —
+    /// refused it with `received the string ""`, blaming the model for what the transport did.
+    /// </para>
+    /// </summary>
+    [Fact]
+    public void Map_JsonNullArgument_IsReplayedAsNullNotAsAnEmptyString()
+    {
+        const string args = """{"files":[{"path":"a.cs","startLine":null,"lineCount":null}]}""";
+        var assistant = new WireMessage
+        {
+            Role = ChatMessageRole.Assistant,
+            ToolCalls = [new WireToolCall("cn", BuiltInToolEnum.ReadFiles, args)]
+        };
+
+        var mapped = AfMessageMapper.Map([assistant]);
+
+        var fcc = Assert.IsType<FunctionCallContent>(mapped[0].Contents.Single());
+
+        // What the model is ACTUALLY sent — the exact text the defect showed up in. One assertion per
+        // field and no blanket `DoesNotContain("\"\"\")`: the latter can only fail with a message that
+        // names no key, and in this payload those two fields are the only possible source of `""`.
+        var serialized = JsonSerializer.Serialize(fcc.Arguments);
+        Assert.Contains("\"startLine\":null", serialized, StringComparison.Ordinal);
+        Assert.Contains("\"lineCount\":null", serialized, StringComparison.Ordinal);
+
+        // And the arguments still carry the absence rather than the string, which is what lets the
+        // host treat the replayed call as "no range" instead of refusing it.
+        var entry = Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(
+            Assert.IsAssignableFrom<IEnumerable<object?>>(fcc.Arguments!["files"]).Single());
+        Assert.Null(entry["startLine"]);
+        Assert.Equal("a.cs", entry["path"]);
+    }
+
+    /// <summary>
+    /// The same replay, on the tool whose refusal the report did NOT name: `edit_file` declares
+    /// `replaceAll` and `approximateLine` as `["…","null"]`, so `""` is a refusal there too and the
+    /// second-turn call failed exactly like `read_files` did.
+    /// </summary>
+    [Fact]
+    public void Map_EditFileJsonNulls_AreReplayedAsNullNotAsAnEmptyString()
+    {
+        const string args =
+            """{"filePath":"a.cs","edits":[{"oldStr":"a","newStr":"b","replaceAll":null,"approximateLine":null}],"dryRun":null}""";
+        var assistant = new WireMessage
+        {
+            Role = ChatMessageRole.Assistant,
+            ToolCalls = [new WireToolCall("ce", BuiltInToolEnum.EditFile, args)]
+        };
+
+        var mapped = AfMessageMapper.Map([assistant]);
+
+        var serialized = JsonSerializer.Serialize(Assert.IsType<FunctionCallContent>(mapped[0].Contents.Single()).Arguments);
+        Assert.Contains("\"replaceAll\":null", serialized, StringComparison.Ordinal);
+        Assert.Contains("\"approximateLine\":null", serialized, StringComparison.Ordinal);
+        Assert.Contains("\"dryRun\":null", serialized, StringComparison.Ordinal);
+    }
+
     // ── AfToolMapper ─────────────────────────────────────────────────────────────
 
     [Fact]

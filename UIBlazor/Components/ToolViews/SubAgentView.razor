@@ -53,10 +53,27 @@
                     <i class="fa-solid fa-rotate-right fa-spin"></i> @SharedResource.RetryIn @SubAgent.RetryCountdown... (@SubAgent.RetryAttempt / @SubAgent.MaxRetryAttempts)
                 </RadzenBadge>
             }
-            @if (SubAgent.TotalTokens > 0)
+            @if (SubAgent.TotalTokens > 0 || SubAgent.TokenBudget > 0)
             {
-                <RadzenBadge BadgeStyle="BadgeStyle.Light" Variant="Variant.Text" title="@SharedResource.Tokens">
-                    <i class="fa-solid fa-microchip"></i> @SubAgent.TotalTokens
+                <RadzenBadge BadgeStyle="BadgeStyle.Light" Variant="Variant.Text"
+                             title="@(SubAgent.TokenBudget > 0 ? SharedResource.MaxTokensPerSubAgent : SharedResource.ContextWindow)">
+                    <i class="fa-solid fa-microchip"></i> @TokenText
+                </RadzenBadge>
+            }
+            @if (SubAgent.IterationLimit > 0)
+            {
+                <RadzenBadge BadgeStyle="BadgeStyle.Light" Variant="Variant.Text" title="@SharedResource.MaxIterationsPerSubAgent">
+                    <i class="fa-solid fa-repeat"></i> @SubAgent.IterationsUsed/@SubAgent.IterationLimit
+                </RadzenBadge>
+            }
+            @if (SubAgent.TimeLimitSeconds > 0)
+            {
+                <SubAgentTimeBadge SubAgent="@SubAgent" />
+            }
+            @if (SubAgent.ToolCallsUsed > 0)
+            {
+                <RadzenBadge BadgeStyle="BadgeStyle.Light" Variant="Variant.Text" title="@SharedResource.ToolCalls">
+                    <i class="fa-solid fa-wrench"></i> @SubAgent.ToolCallsUsed
                 </RadzenBadge>
             }
             @if (SubAgent.IsCompressing)
@@ -148,6 +165,22 @@
                 </div>
             }
 
+            @* Why the branch stopped early. The model keeps the reason apart from the answer (the
+               answer is the branch's last message, this line explains why there is no more of it)
+               and the same numbers travel to the delegating agent in its own sentence. *@
+            @if (SubAgent.StopReason != SubAgentStopReason.None)
+            {
+                <div class="subagent-result subagent-result-stop">
+                    <div class="subagent-result-header">
+                        <i class="fa-solid fa-hand"></i>
+                        <span>@SharedResource.SubAgentStoppedEarly</span>
+                    </div>
+                    <div class="subagent-result-content">
+                        <pre>@StopText</pre>
+                    </div>
+                </div>
+            }
+
             @if (SubAgent.Status == SubAgentStatus.Failed && !string.IsNullOrEmpty(SubAgent.ErrorMessage))
             {
                 <div class="subagent-result subagent-result-error">
@@ -226,6 +259,28 @@
         ? SubAgent.Task![..80] + "..."
         : (SubAgent.Task ?? string.Empty);
 
+    /// <summary>Tokens spent, against the budget when one is set.</summary>
+    private string TokenText => SubAgent.TokenBudget > 0
+        ? $"{SubAgent.TotalTokens}/{SubAgent.TokenBudget}"
+        : $"{SubAgent.TotalTokens}";
+
+    /// <summary>
+    /// The stop line, in the user's language and with the numbers of THIS run. The delegating agent
+    /// reads its own English sentence for the same event (<see cref="SubAgentStopReport"/>): one
+    /// source of numbers, two audiences.
+    /// </summary>
+    private string StopText => SubAgent.StopReason switch
+    {
+        SubAgentStopReason.IterationLimit =>
+            string.Format(SharedResource.SubAgentStoppedIterationLimit, SubAgent.IterationsUsed, SubAgent.IterationLimit),
+        SubAgentStopReason.TokenBudget =>
+            string.Format(SharedResource.SubAgentStoppedTokenBudget, SubAgent.TotalTokens, SubAgent.TokenBudget),
+        SubAgentStopReason.TimeLimit =>
+            string.Format(SharedResource.SubAgentStoppedTimeLimit,
+                SubAgentStopReport.ElapsedSeconds(SubAgent), SubAgent.TimeLimitSeconds),
+        _ => string.Empty
+    };
+
     private int _oldMessageCount;
     private SubAgentStatus _oldStatus;
     private bool _oldIsExpanded;
@@ -233,6 +288,10 @@
     private bool _oldIsRetrying;
     private int _oldRetryCountdown;
     private bool _oldIsCompressing;
+    private int _oldIterationsUsed;
+    private int _oldToolCallsUsed;
+    private int _oldTotalTokens;
+    private SubAgentStopReason _oldStopReason;
     private bool _structuralChanged = true;
     private bool _needsScroll;
 
@@ -304,7 +363,15 @@
                                 streamingStopped ||
                                 SubAgent.IsRetrying != _oldIsRetrying ||
                                 SubAgent.RetryCountdown != _oldRetryCountdown ||
-                                SubAgent.IsCompressing != _oldIsCompressing;
+                                SubAgent.IsCompressing != _oldIsCompressing ||
+                                // The header BADGES: limit counters and the stop line change without
+                                // a new message, a new status or a token going through a message -
+                                // a turn boundary only bumps Revision. Leaving them out of the
+                                // verdict froze them until the next unrelated token arrived.
+                                SubAgent.IterationsUsed != _oldIterationsUsed ||
+                                SubAgent.ToolCallsUsed != _oldToolCallsUsed ||
+                                SubAgent.TotalTokens != _oldTotalTokens ||
+                                SubAgent.StopReason != _oldStopReason;
         if (structuralChanged)
         {
             _structuralChanged = true;
@@ -345,6 +412,10 @@
         _oldIsRetrying = SubAgent.IsRetrying;
         _oldRetryCountdown = SubAgent.RetryCountdown;
         _oldIsCompressing = SubAgent.IsCompressing;
+        _oldIterationsUsed = SubAgent.IterationsUsed;
+        _oldToolCallsUsed = SubAgent.ToolCallsUsed;
+        _oldTotalTokens = SubAgent.TotalTokens;
+        _oldStopReason = SubAgent.StopReason;
         _structuralChanged = false;
 
         // Reset IsShouldRender on all sub-agent messages after render.

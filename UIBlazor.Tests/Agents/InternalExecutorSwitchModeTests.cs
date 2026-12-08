@@ -115,4 +115,31 @@ public partial class InternalExecutorTests
         Assert.False(result.Success);
         Assert.Equal("Not supported mode", result.ErrorMessage);
     }
+
+    /// <summary>
+    /// `"mode": null` must be a REFUSAL, not a crash.
+    /// <para>
+    /// The dictionary used to hold `""` for a JSON null, so `.ToString()` happened to work. Now that
+    /// null is preserved (a null must survive the history rebuild — see
+    /// <c>JsonUtils.ConvertJsonElement</c>), an unguarded call throws a <c>NullReferenceException</c>
+    /// out of a tool body, which surfaces as a broken turn instead of a sentence the model can act on.
+    /// </para>
+    /// <para>
+    /// What this guards is the GUARD, not the fold: with the old `""` the same refusal came out, and
+    /// with the fixed fold but no `?.` it throws. Both halves are needed for it to be green.
+    /// </para>
+    /// </summary>
+    [Fact]
+    public async Task ExecuteToolAsync_SwitchMode_WithNullMode_RefusesInsteadOfThrowing()
+    {
+        // Arrange
+        var args = """{ "mode": null }""";
+
+        // Act
+        var result = await _executor.ExecuteToolAsync(BasicEnum.SwitchMode, args, CancellationToken.None);
+
+        // Assert
+        Assert.False(result.Success);
+        Assert.Equal("Not supported mode", result.ErrorMessage);
+    }
 }

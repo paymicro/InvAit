@@ -367,4 +367,67 @@ public class JsonUtilsTests
         Assert.Equal("123", dict.GetString("intKey"));
         Assert.Null(dict.GetString("missing"));
     }
+
+    // ── JSON null ───────────────────────────────────────────────────────
+
+    /// <summary>
+    /// A JSON <c>null</c> must reach every reader as <c>null</c>, never as <c>string.Empty</c>.
+    /// <para>
+    /// This dictionary is what <c>AfMessageMapper</c> turns back into the request history, so the old
+    /// fold was not a display detail: a legal <c>"startLine": null</c> went back to the model as
+    /// <c>"startLine": ""</c>, the model repeated its own call, and the host refused it with
+    /// <c>received the string ""</c> — on every turn after the first, while the call the UI had sent
+    /// the first time was correct.
+    /// </para>
+    /// </summary>
+    [Fact]
+    public void DeserializeParameters_JsonNull_StaysNull()
+    {
+        var args = JsonUtils.DeserializeParameters("""{"startLine":null,"mode":null}""");
+
+        // The KEY survives too: `startLine`/`lineCount` are in the nested `required` list, so a
+        // replayed call that DROPPED them would violate the schema the tool was declared with.
+        Assert.True(args.ContainsKey("startLine"));
+        Assert.Null(args["startLine"]);
+        Assert.Null(args["mode"]);
+    }
+
+    [Fact]
+    public void DeserializeParameters_NullNestedInArrayAndObject_StaysNull()
+    {
+        // The shape the defect actually reached the host in: a file tool keeps its nullables one level
+        // down, inside `files` (the `edits` twin is pinned through the mapper — see
+        // AfAgentFrameworkTests.Map_EditFileJsonNulls_AreReplayedAsNullNotAsAnEmptyString).
+        var args = JsonUtils.DeserializeParameters("""{"files":[{"path":"a.cs","startLine":null}]}""");
+
+        var entry = Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(
+            Assert.IsAssignableFrom<IEnumerable<object?>>(args["files"]).Single());
+
+        Assert.Null(entry["startLine"]);
+        Assert.Equal("a.cs", entry["path"]);
+    }
+
+    [Fact]
+    public void DeserializeParameters_EmptyString_IsStillAValue()
+    {
+        // The twin of the null case, and it is what makes that one meaningful: `""` IS a value the
+        // host reads and refuses, so it must not be normalised into "absent" either. A test that pinned
+        // only the null side would also pass for a parser that collapsed "which of the two" the other
+        // way round.
+        var args = JsonUtils.DeserializeParameters("""{"startLine":""}""");
+
+        Assert.Equal(string.Empty, args["startLine"]);
+    }
+
+    [Fact]
+    public void WithToolTimeout_RebuiltPayload_KeepsNull()
+    {
+        // The helper CALLS this pair, so it is tested through the helper rather than by
+        // re-implementing it: it copies the model's arguments and only adds `timeoutMs`, so a null
+        // beside that field has to survive the rebuild.
+        var rebuilt = BuiltInAgent.WithToolTimeout("""{"command":"dir","item":null}""", 15_000);
+
+        Assert.Contains("\"item\":null", rebuilt, StringComparison.Ordinal);
+        Assert.Contains("\"timeoutMs\":15000", rebuilt, StringComparison.Ordinal);
+    }
 }

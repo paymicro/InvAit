@@ -135,6 +135,9 @@ public partial class SchemaProcessorTests
         var args = new Dictionary<string, object> { ["name"] = null! };
         var result = SchemaProcessor.ValidateAndConvertArguments(schema, args);
         Assert.Contains("name", result.Keys);
+        // The VALUE too: this used to answer `""`, so `{"query": null}` reached the MCP server as an
+        // empty string. Asserting only the key let the fold survive a whole review round.
+        Assert.Null(result["name"]);
     }
 
     #endregion

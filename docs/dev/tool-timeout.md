@@ -145,6 +145,14 @@ setting hides the running countdown there — while the command itself still get
 (`ToolTimeout.Resolve`). Two different questions, two different answers on purpose: the badge answers
 "how much longer may this take", the limit answers "when do we kill it".
 
+The one call that does not use `CommonOptions.ToolTimeoutMs` is `delegate_task`:
+`ToolCallBlock.BadgeTimeoutMs` passes `MaxExecutionTimePerSubAgent` instead, because the branch has
+its own limit and the tool timeout of the delegating call would describe a clock nobody enforces. That
+value produces no countdown anywhere — the progress line is not rendered for this tool, and the result
+header only reports the measured duration — so a branch's remaining time is the
+`SubAgentTimeBadge` in the branch header, not a tool badge. The m:ss digits of both come from
+`Utils/ClockText` ([render-performance.md](render-performance.md#the-two-shared-clocks)).
+
 ## Accepted limitation
 
 If the client's own wait expires (transport dead, JS bridge broken), the host's `ProcessExecutor`

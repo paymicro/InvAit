@@ -70,13 +70,10 @@
     /// </summary>
     [Parameter] public int TimeoutMs { get; set; }
 
-    private System.Threading.Timer? _timer;
+    private TickingClock? _clock;
     private ToolCall? _observedToolCall;
     private int? _timeoutSnapshot;
     private bool _disposed;
-    private string _lastText = string.Empty;
-    private bool _lastExpired;
-    private bool _lastFinished;
 
     protected override void OnParametersSet()
     {
@@ -86,9 +83,7 @@
         {
             SubscribeToClock(ToolCall);
             _timeoutSnapshot = null;
-            _lastText = string.Empty;
-            _lastExpired = false;
-            _lastFinished = false;
+            _clock?.Stop(); // fresh interval AND a fresh snapshot cache for the new call
         }
 
         SyncTimer();
@@ -124,58 +119,30 @@
     }
 
     /// <summary>
-    /// Keeps the ticker alive exactly while the countdown runs: created on the first
-    /// observation of a running call, disposed as soon as the call finishes/goes away.
+    /// Keeps the ticker alive exactly while the countdown runs: started on the first observation of
+    /// a running call, stopped as soon as the call finishes/goes away.
     /// </summary>
     private void SyncTimer()
     {
-        if (!ShowBadge || !IsRunning)
+        if (_disposed || !ShowBadge || !IsRunning)
         {
-            StopTimer();
+            _clock?.Stop();
             return;
         }
 
         // Snapshot the timeout once: a settings change must not shift a running countdown.
         _timeoutSnapshot ??= TimeoutMs;
 
-        _timer ??= new System.Threading.Timer(OnTick, null, TickInterval, TickInterval);
-    }
-    private void StopTimer()
-    {
-        if (_disposed)
-            return;
-
-        var timer = _timer;
-        _timer = null;
-        timer?.Dispose();
+        _clock ??= new TickingClock(TickInterval, Snapshot, Render);
+        _clock.Start();
     }
 
     /// <summary>
-    /// Timer callback runs on a thread-pool thread: marshal into the renderer sync context,
-    /// but only when the visible state actually changed — otherwise every 500ms tick would
-    /// re-render the whole tool-call block chain.
+    /// Everything the badge shows, as one comparable string: the clock, plus the two states that
+    /// change its STYLE (expired / finished). The text alone is not enough - a countdown frozen at
+    /// 0:00 would keep the same digits while the badge turns red.
     /// </summary>
-    private void OnTick(object? state)
-    {
-        if (_disposed)
-            return;
-
-        var text = TimeText;
-        var expired = Expired;
-        var finished = IsFinished;
-
-        if (text == _lastText && expired == _lastExpired && finished == _lastFinished)
-            return;
-
-        _lastText = text;
-        _lastExpired = expired;
-        _lastFinished = finished;
-
-        if (finished || !ShowBadge || !IsRunning)
-            StopTimer();
-
-        Render();
-    }
+    private string Snapshot() => $"{TimeText}|{Expired}|{IsFinished}";
 
     private void Render()
     {
@@ -237,13 +204,7 @@
 
     /// <summary>Formats a duration as m:ss (2:00, 1:05, 0:00).</summary>
     private static string FormatClock(double ms, bool roundUp)
-    {
-        var seconds = roundUp
-            ? (long)Math.Ceiling(Math.Max(0, ms) / 1000.0)
-            : (long)Math.Round(Math.Max(0, ms) / 1000.0);
-
-        return $"{seconds / 60}:{seconds % 60:D2}";
-    }
+        => ClockText.Format(ms, roundUp);
 
     /// <summary>Countdown explains the limit, the finished badge explains the spent time.</summary>
     protected string TooltipText => IsFinished
@@ -271,7 +232,6 @@
         if (_observedToolCall is not null)
             _observedToolCall.ExecutionClockChanged -= OnExecutionClockChanged;
 
-        _timer?.Dispose();
-        _timer = null;
+        _clock?.Dispose();
     }
 }

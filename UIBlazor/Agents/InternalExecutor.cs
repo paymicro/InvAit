@@ -15,7 +15,10 @@ public class InternalExecutor(IServiceProvider serviceProvider) : IInternalExecu
             var args = JsonUtils.DeserializeParameters(argsJson);
             if (args != null && args.TryGetValue("mode", out var modeObj))
             {
-                if (Enum.TryParse<AppMode>(modeObj.ToString(), true, out var mode))
+                // `?.`: a JSON null now stays null in this dictionary (the empty-string fold that used
+                // to hide it is gone — see JsonUtils.ConvertJsonElement), and `"mode": null` has to
+                // reach the refusal below rather than throw a NullReferenceException out of a tool body.
+                if (Enum.TryParse<AppMode>(modeObj?.ToString(), true, out var mode))
                 {
                     serviceProvider.GetRequiredService<IChatService>().Session.Mode = mode;
                     return new VsToolResult

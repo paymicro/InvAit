@@ -1,0 +1,90 @@
+@implements IDisposable
+
+@*
+    The elapsed-time badge of a sub-agent branch: "0:45/5:00" against
+    MaxExecutionTimePerSubAgent. Rendered by SubAgentView's header, and only when that limit is set.
+
+    Why it is NOT ToolTimeoutBadge: that one is bound to a ToolCall and answers a different
+    question - how much is LEFT before the kill ("4:58", counting down, turning red at zero). A
+    branch badge must say how much is SPENT against the limit ("0:45/5:00", counting up), and its
+    clock is armed by the branch status, not by an execution stamp. What the two DO share is the
+    ticker (UIBlazor.Utils.TickingClock: an interval plus "re-render only if the string changed")
+    and the m:ss formatting (ClockText) - those have one home each.
+
+    Why the ticker lives HERE and not in SubAgentView: the view repaints on branch EVENTS (tokens,
+    new messages, status changes), so a branch parked inside a long tool call or waiting for an
+    approval would freeze its own clock - the one situation where elapsed time matters most.
+
+    The value comes from the MODEL - StartedAt to CompletedAt - so it survives a re-render, and a
+    finished branch freezes it and stops the clock.
+*@
+
+<RadzenBadge BadgeStyle="BadgeStyle.Light" Variant="Variant.Text" title="@SharedResource.MaxExecutionTimePerSubAgent">
+    <i class="fa-solid fa-clock"></i> @Text
+</RadzenBadge>
+
+@code {
+    /// <summary>Tick interval: ~1 fps is enough for an m:ss display.</summary>
+    private static readonly TimeSpan TickInterval = TimeSpan.FromSeconds(1);
+
+    /// <summary>The branch whose elapsed time is displayed.</summary>
+    [Parameter] public SubAgentMessage SubAgent { get; set; } = null!;
+
+    private TickingClock? _clock;
+
+    protected override void OnParametersSet()
+    {
+        _clock ??= new TickingClock(TickInterval, Snapshot, Render);
+
+        // The clock runs only while the branch can still spend time; a finished branch keeps the
+        // measurement on the model and stops ticking.
+        if (IsRunning)
+            _clock.Start();
+        else
+            _clock.Stop();
+    }
+
+    private bool IsRunning
+        => SubAgent.Status is SubAgentStatus.Running or SubAgentStatus.NeedAction or SubAgentStatus.Paused;
+
+    /// <summary>Spent of allowed, e.g. "0:45/5:00".</summary>
+    private string Text
+        => $"{ClockText.Format(ElapsedMs)}/{ClockText.Format(SubAgent.TimeLimitSeconds * 1000.0)}";
+
+    private double ElapsedMs
+        => ((SubAgent.CompletedAt ?? DateTime.Now) - SubAgent.StartedAt).TotalMilliseconds;
+
+    /// <summary>
+    /// Everything this badge shows - the clock compares it against what is on screen. The running
+    /// flag is part of it: a branch that finishes inside the same rounded second leaves the digits
+    /// unchanged, and a snapshot of the digits alone would then never fire the callback that stops
+    /// the ticker, leaving a 1 Hz timer (and the whole message graph it references) alive for the
+    /// rest of the chat.
+    /// </summary>
+    private string Snapshot() => $"{Text}|{IsRunning}";
+
+    private void Render()
+    {
+        // The finish arrives through the MODEL, not through the parameters: SubAgentView passes the
+        // same SubAgent reference for the whole life of the block, so the renderer never calls
+        // OnParametersSet on this component again and the Stop() there is unreachable in practice.
+        // Without this line a finished branch keeps a 1 Hz timer alive for the rest of the chat.
+        if (!IsRunning)
+            _clock?.Stop();
+
+        try
+        {
+            _ = InvokeAsync(StateHasChanged);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Component removed between the tick and the dispatch.
+        }
+        catch (InvalidOperationException)
+        {
+            // Renderer already detached (Dispose raced the tick) - nothing to render.
+        }
+    }
+
+    public void Dispose() => _clock?.Dispose();
+}

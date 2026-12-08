@@ -247,6 +247,7 @@ public sealed class AfSubAgentOrchestrator(
                 depth, i + 1, tasks.Count, task.Task);
 
             var handler = new ToolCallHandler(toolManager);
+            var limits = profileManager.ActiveProfile;
             var subAgent = new SubAgentMessage
             {
                 Task = task.Task,
@@ -255,6 +256,13 @@ public sealed class AfSubAgentOrchestrator(
                 Status = SubAgentStatus.Running,
                 IsExpanded = false, // TODO хорошо бы добавить в настройки - открывать ли сабагентов при запуске
                 ToolCallHandler = handler,
+
+                // The limits of THIS run, read once. A badge rendered from the live profile would
+                // describe the current SETTING: editing it mid-flight (or afterwards) rewrote the
+                // history of a run that never obeyed the new number.
+                IterationLimit = limits.MaxIterationsPerSubAgent,
+                TokenBudget = limits.MaxTokensPerSubAgent,
+                TimeLimitSeconds = limits.MaxExecutionTimePerSubAgent
             };
 
             toolCall.SubAgents ??= [];
@@ -315,7 +323,7 @@ public sealed class AfSubAgentOrchestrator(
         // The RUN uses timeoutCts.Token: it fires both on the per-branch time limit and on
         // cancellation propagating down from the root.
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var timeLimitSeconds = profileManager.ActiveProfile.MaxExecutionTimePerSubAgent;
+        var timeLimitSeconds = subAgent.TimeLimitSeconds;
         if (timeLimitSeconds > 0)
             timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeLimitSeconds));
         subAgent.SetCancellationTokenSource(timeoutCts);
@@ -328,6 +336,11 @@ public sealed class AfSubAgentOrchestrator(
         // clicks, so the SOURCE is coalesced into ~10 events/sec for all subscribers at once.
         // Structural changes (attach, finish, approval, retry) fire directly.
         using var uiThrottle = new Throttle(subAgent.NotifyStateChanged, SubAgentUiIntervalMs);
+
+        // Hoisted so the CATCH blocks can report the run's own notes: a note is a diagnostic about
+        // what went wrong ("Tool batch failed: ...", "No output after N attempt(s)."), and it was
+        // silently dropped exactly on the two paths that end early.
+        BranchRun? run = null;
 
         try
         {
@@ -361,16 +374,19 @@ public sealed class AfSubAgentOrchestrator(
             NotifyStructuralChange(subAgent);
 
             // Iteration cap: 0 = unlimited (the 40-turn default of the retired AfAgentLoop is
-            // NOT inherited — MaxIterationsPerSubAgent is authoritative for branches).
-            var maxIterations = profileManager.ActiveProfile.MaxIterationsPerSubAgent;
-            var run = new BranchRun(
+            // NOT inherited — MaxIterationsPerSubAgent is authoritative for branches). Read from
+            // the SNAPSHOT, never from the live profile: the badge and the enforcement must not
+            // be able to disagree about which limit this run obeys.
+            var branch = new BranchRun(
                 ticket,
                 session,
                 allowedTools,
                 uiThrottle,
                 runToken,
                 commonSettingsProvider.Current.MaxRetries,
-                maxIterations > 0 ? maxIterations : int.MaxValue);
+                subAgent.IterationLimit > 0 ? subAgent.IterationLimit : int.MaxValue);
+
+            run = branch; // published for the catch blocks: they report the notes of this run
 
             for (var iteration = 0; ; iteration++)
             {
@@ -378,9 +394,46 @@ public sealed class AfSubAgentOrchestrator(
                 // progress immediately; cancellation (user / time limit) unwinds here too.
                 await subAgent.WaitIfPausedAsync(runToken).ConfigureAwait(false);
 
+                // Iteration cap and token budget are the two limits that can PREVENT work, so both
+                // are checked at the loop head - the one place every path returns to, including the
+                // interject `continue` that never sees a tool batch. The cap turn's calls were
+                // already EXECUTED (their results belong in the history) before the loop came back
+                // here, so nothing is dropped. iteration is 0-based and IterationsUsed is bumped
+                // after a turn, so a stopped run never reports more turns than the limit allows.
+                //
+                // The cap is checked BEFORE the compression gate on purpose: a run that is about to
+                // stop must not pay for a summarization call no turn will use, nor rewrite the
+                // history of a branch the user is about to read as "stopped".
+                if (iteration >= branch.IterationLimit)
+                {
+                    subAgent.StopReason = SubAgentStopReason.IterationLimit;
+                    subAgent.TotalTokens = session.TotalTokens;
+                    logger.LogWarning("Sub-agent branch {Index} stopped at the iteration limit ({Limit} turns).",
+                        ticket.Index, branch.IterationLimit);
+                    break;
+                }
+
                 // Compression gate: checked before EVERY turn, so a long tool-heavy branch
                 // compacts its own session instead of growing until the provider rejects it.
-                await CompressBranchIfNeededAsync(run).ConfigureAwait(false);
+                await CompressBranchIfNeededAsync(branch).ConfigureAwait(false);
+
+                // Token budget (MaxTokensPerSubAgent) is a REAL stop condition, checked at the one
+                // place where it can prevent work: the turn boundary. AFTER compression on
+                // purpose - a branch that has just compacted its history is back under the budget
+                // and must keep going, while checking before it would kill the runs that fix
+                // themselves. A branch that crosses the budget on its LAST turn is not relabelled:
+                // the budget did not stop it, and "stopped at" would be a lie.
+                if (subAgent.TokenBudget > 0 && session.TotalTokens > subAgent.TokenBudget)
+                {
+                    subAgent.StopReason = SubAgentStopReason.TokenBudget;
+                    // The sentence and the badge read the model, which is otherwise synced only at
+                    // the END of a turn: a run stopped right after compression would report the
+                    // pre-compression figure for a session that has already shrunk.
+                    subAgent.TotalTokens = session.TotalTokens;
+                    logger.LogWarning("Sub-agent branch {Index} stopped at its token budget ({Used} / {Budget}).",
+                        ticket.Index, session.TotalTokens, subAgent.TokenBudget);
+                    break;
+                }
 
                 // Interject baseline for THIS turn: message identity (Revision as a cheap
                 // gate), never a numeric index - compression rewrites the history and shifts
@@ -391,9 +444,12 @@ public sealed class AfSubAgentOrchestrator(
                 // Per-turn state: a FRESH capture and FRESH callbacks per turn (a stale closure
                 // would keep writing the previous turn's capture - message.Model got lost).
                 var capture = new CompletionsResult();
-                var turn = await RunBranchTurnAsync(run, capture).ConfigureAwait(false);
+                var turn = await RunBranchTurnAsync(branch, capture).ConfigureAwait(false);
 
                 subAgent.TotalTokens = session.TotalTokens;
+                // The counter moves with the work, not with the stop: a cap-stopped branch must
+                // show the turn that hit the cap.
+                subAgent.IterationsUsed = iteration + 1;
                 subAgent.NotifyStateChanged();
 
                 var calls = capture.AccumulatedToolCalls;
@@ -406,37 +462,34 @@ public sealed class AfSubAgentOrchestrator(
                     continue;
                 }
 
-                if (!await ExecuteBranchToolBatchAsync(run, turn, calls).ConfigureAwait(false))
+                if (!await ExecuteBranchToolBatchAsync(branch, turn, calls).ConfigureAwait(false))
                 {
                     // No further LLM call either way. ROOT cancellation must unwind the whole
                     // batch, so the delegate_task result reports Cancelled (the branch finally
                     // would otherwise leave a "completed" ticket next to a cancelled status);
-                    // only a per-branch TIME LIMIT finishes gracefully with its own report.
+                    // a per-branch TIME LIMIT finishes gracefully with its own report.
                     cancellationToken.ThrowIfCancellationRequested();
-                    break;
-                }
 
-                // Iteration cap: the calls of the cap turn were just EXECUTED (their results
-                // belong into the history), now the run stops with a note for the parent.
-                // iteration is 0-based, so turn number N is iteration + 1: comparing the raw
-                // counter would allow ONE turn more than the limit.
-                if (iteration + 1 >= run.IterationLimit)
-                {
-                    run.AddNote($"(Iteration limit reached ({run.IterationLimit} turns).)");
-                    logger.LogWarning("Sub-agent branch {Index} stopped at the iteration limit ({Limit} turns).",
-                        ticket.Index, run.IterationLimit);
+                    // The batch swallows the OCE of the run token (it has to - the calls still need
+                    // their results), so a time limit that fires HERE never reaches the outer catch
+                    // below. Without this line the branch reported a plain completion and the whole
+                    // cut-short run was invisible: no stop reason, no sentence for the parent, no
+                    // stop block in the UI.
+                    //
+                    // Root cancellation is already gone (the rethrow above), and a per-branch Cancel
+                    // from the UI is a CANCELLATION, not a limit - its own flag tells them apart, so
+                    // the parent is never told "stopped at its time limit" for a button it pressed.
+                    if (!subAgent.IsCancelledByUser && branch.Token.IsCancellationRequested)
+                    {
+                        subAgent.StopReason = SubAgentStopReason.TimeLimit;
+                        subAgent.CompletedAt ??= DateTime.Now;
+                    }
+
                     break;
                 }
             }
 
-            ticket.ResultText = LastAssistantContent(subAgent) + run.NoteText;
-
-            // Token budget (MaxTokensPerSubAgent): 0 = disabled. The budget covers the WHOLE
-            // run (session.TotalTokens accumulates across all turns and tool round-trips).
-            // An over-budget branch still reports its answer, with a warning for the parent.
-            var budget = profileManager.ActiveProfile.MaxTokensPerSubAgent;
-            if (budget > 0 && session.TotalTokens > budget)
-                ticket.ResultText += $" (Token budget exceeded: {session.TotalTokens} / {budget} tokens.)";
+            ticket.ResultText = LastAssistantContent(subAgent) + branch.NoteText + StopSuffix(subAgent);
 
             logger.LogInformation("Sub-agent branch {Index} finished. Tokens: {Tokens}",
                 ticket.Index, session.TotalTokens);
@@ -448,17 +501,18 @@ public sealed class AfSubAgentOrchestrator(
         }
         catch (OperationCanceledException)
         {
-            // Per-branch time limit fired mid-run: graceful completion with a report
-            // for the parent agent (legacy parity). Same token-budget check as the success
-            // path (session is out of scope here - the subAgent mirror is kept in sync).
-            var budget = profileManager.ActiveProfile.MaxTokensPerSubAgent;
-            var budgetNote = budget > 0 && subAgent.TotalTokens > budget
-                ? $" (Token budget exceeded: {subAgent.TotalTokens} / {budget} tokens.)"
-                : string.Empty;
-            var message = $"Sub-agent exceeded execution time limit " +
-                          $"({(DateTime.Now - subAgent.StartedAt).TotalMinutes:F1} / {timeLimitSeconds / 60.0:F0} minutes)." +
-                          LastResponseSuffix(subAgent) + budgetNote;
-            ticket.ResultText = message;
+            // Per-branch time limit fired mid-run: a graceful completion with a report for the
+            // parent agent (legacy parity). The reason is a StopReason, not a note glued in front
+            // of the answer: whatever the branch answered comes FIRST, the sentence that explains
+            // the cut is the trailer every limit shares (SubAgentStopReport).
+            //
+            // The stop is stamped BEFORE the sentence is composed, because the sentence reports
+            // MEASURED seconds: it must sample the same clock the UI reads afterwards, otherwise a
+            // second can pass between the two and the parent and the user disagree by one.
+            if (!subAgent.IsCancelledByUser)
+                subAgent.StopReason = SubAgentStopReason.TimeLimit;
+            subAgent.CompletedAt ??= DateTime.Now;
+            ticket.ResultText = (LastResponseSuffix(subAgent) + run?.NoteText + StopSuffix(subAgent)).Trim();
             logger.LogInformation("Sub-agent branch {Index} exceeded execution time limit mid-run.", ticket.Index);
         }
         catch (Exception ex)
@@ -468,7 +522,8 @@ public sealed class AfSubAgentOrchestrator(
             // Whatever the branch produced before it died is the ONLY thing the parent can still
             // use, so it travels with the reason (the time-limit path reports it the same way):
             // a branch that worked for twenty turns and then hit a 404 used to lose all of it.
-            ticket.ResultText = $"(Sub-agent branch failed: {ex.Message})" + LastResponseSuffix(subAgent);
+            ticket.ResultText = $"(Sub-agent branch failed: {ex.Message})" +
+                                 LastResponseSuffix(subAgent) + run?.NoteText;
         }
         finally
         {
@@ -491,7 +546,7 @@ public sealed class AfSubAgentOrchestrator(
             // one - the branch's own finally runs before RunBatchAsync can classify it.
             if (!subAgent.IsFinished)
             {
-                var status = cancellationToken.IsCancellationRequested
+                var status = cancellationToken.IsCancellationRequested || subAgent.IsCancelledByUser
                     ? SubAgentStatus.Cancelled
                     : ticket.Failed ? SubAgentStatus.Failed : SubAgentStatus.Completed;
                 Finish(subAgent, status, ticket.ErrorMessage, ticket.OwnerSubAgent);
@@ -772,7 +827,17 @@ public sealed class AfSubAgentOrchestrator(
             // Whatever interrupted the batch, EVERY call needs a Result: an
             // assistant(tool_calls) turn without matching tool messages is a hard API 400 on
             // the next turn (and the branch continues with tool results in its history).
+            //
+            // "Ran" means the execution clock was STAMPED. A call the user rejected, a tool that is
+            // not allowed in this mode and a call the batch never reached all end up with a Result
+            // too (the last group only after the fill below), so counting Results would report work
+            // that never happened. ask_user is the one exception: it answers from its waiter before
+            // any body runs and never earns a stamp.
+            var executed = calls.Count(call =>
+                call.ExecutionStartedAtUtc is not null ||
+                (call.Function.Name == BasicEnum.AskUser && call.Result is { Success: true }));
             EnsureToolResults(calls);
+            subAgent.ToolCallsUsed += executed;
             turn.IsShouldRender = true;
             subAgent.TotalTokens = run.Session.TotalTokens;
             subAgent.NotifyStateChanged();
@@ -845,7 +910,10 @@ public sealed class AfSubAgentOrchestrator(
     private void Finish(SubAgentMessage subAgent, SubAgentStatus status, string? errorMessage = null, SubAgentMessage? ownerSubAgent = null)
     {
         subAgent.Status = status;
-        subAgent.CompletedAt = DateTime.Now;
+        // ??= because a limit path stamps the end BEFORE it composes the sentence that reports the
+        // measured time: overwriting here would make the UI sample a later clock than the parent's
+        // text, and "60 of 60 seconds" would sit next to a badge reading "1:01/1:00".
+        subAgent.CompletedAt ??= DateTime.Now;
         subAgent.ErrorMessage = errorMessage;
         if (status != SubAgentStatus.Failed)
             subAgent.IsExpanded = false;
@@ -891,27 +959,53 @@ public sealed class AfSubAgentOrchestrator(
         return message;
     }
 
-    private static string LastAssistantContent(SubAgentMessage subAgent)
-        => subAgent.GetMessages()
-            .LastOrDefault(m => m.Role == ChatMessageRole.Assistant)?.Content is { Length: > 0 } content
-            ? content
-            : EmptyResponse;
-
     /// <summary>
-    /// The branch's last answer, prefixed for a report. Empty when the branch never produced one:
-    /// the empty marker reads like an answer, and pasting it next to a failure explains nothing.
+    /// The branch's ANSWER: the content of its last assistant message that carried any.
     /// <para>
-    /// The LAST message with content, not the last assistant message: a branch that answered and
-    /// then issued a tool call ends on a contentless tool-call turn, and taking that one threw away
-    /// the answer this suffix exists to preserve.
+    /// The last message IS the result - a branch that finished on its own ends on the text turn that
+    /// ended it, and a turn that produced nothing is never recorded in the history at all. The
+    /// exception is a branch CUT SHORT: both stop paths (iteration cap, token budget) fire at a turn
+    /// boundary, i.e. right after a tool-call turn, and a model that asked for tools without also
+    /// narrating them ends the run on a contentless message. Taking that one threw away the answer
+    /// the branch had already produced - and both stop paths are precisely the ones that add a note
+    /// saying the work may be incomplete, so the parent got "returned an empty response" next to it.
     /// </para>
     /// </summary>
-    private static string LastResponseSuffix(SubAgentMessage subAgent)
-    {
-        var content = subAgent.GetMessages()
-            .LastOrDefault(m => m.Role == ChatMessageRole.Assistant && !string.IsNullOrWhiteSpace(m.Content))
+    private static string LastAssistantContent(SubAgentMessage subAgent)
+        => LastAnswer(subAgent) ?? EmptyResponse;
+
+    /// <summary>
+    /// Content of the branch's last assistant message that carried any, or null when it never spoke.
+    /// <para>
+    /// The LAST message WITH content, not the last assistant message: a branch that answered and
+    /// then issued a tool call ends on a contentless tool-call turn, and taking that one threw away
+    /// the answer this helper exists to preserve. Both the report and the failure suffix read it, so
+    /// there is one definition of "what the branch said".
+    /// </para>
+    /// </summary>
+    private static string? LastAnswer(SubAgentMessage subAgent)
+        => subAgent.GetMessages()
+            .LastOrDefault(m => m.Role == ChatMessageRole.Assistant
+                                && !m.IsCompressedSummary
+                                && !string.IsNullOrWhiteSpace(m.Content))
             ?.Content;
-        return content is null ? string.Empty : $" Last response: {content}";
+
+    /// <summary>
+    /// <see cref="LastAnswer"/> prefixed for a report. Empty when the branch never produced one: the
+    /// empty marker reads like an answer, and pasting it next to a failure explains nothing.
+    /// </summary>
+    private static string LastResponseSuffix(SubAgentMessage subAgent)
+        => LastAnswer(subAgent) is { } content ? $" Last response: {content}" : string.Empty;
+
+    /// <summary>
+    /// The limit sentence with the leading space that glues it onto an answer - empty when the
+    /// branch ended on its own. Same text as the one the branch reports to its parent; the UI shows
+    /// its own LOCALIZED wording from the SAME numbers.
+    /// </summary>
+    private static string StopSuffix(SubAgentMessage subAgent)
+    {
+        var text = SubAgentStopReport.ToParentText(subAgent);
+        return text.Length == 0 ? string.Empty : " " + text;
     }
 
     /// <summary>

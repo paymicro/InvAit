@@ -73,8 +73,26 @@ public static class JsonUtils
         }
     }
 
-    public static IReadOnlyDictionary<string, object> DeserializeParameters(string json)
+    /// <summary>
+    /// The payload as a dictionary, with a JSON <c>null</c> preserved as <c>null</c>.
+    /// <para>
+    /// The values are typed <c>object</c> rather than <c>object?</c> for compatibility, so a <c>null</c>
+    /// VALUE is invisible to the compiler — every reader must use <c>?.</c>/
+    /// <see cref="JsonUtils.GetString"/> instead of calling a member on the result directly (see
+    /// <see cref="ConvertJsonElement"/> for what the empty-string fold used to cost).
+    /// </para>
+    /// </summary>
+    public static IReadOnlyDictionary<string, object> DeserializeParameters(string? json)
     {
+        // An absent payload is not an error: a tool called with no arguments must behave exactly like
+        // one called with `{}`. Parsing it anyway worked only because `JsonDocument.Parse(null)` THROWS
+        // and the catch below answered with an empty dictionary — the same result, at the price of an
+        // exception per call and of a compiler warning that hid the intent.
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return new Dictionary<string, object>();
+        }
+
         try
         {
             var document = JsonDocument.Parse(json);
@@ -91,6 +109,22 @@ public static class JsonUtils
         }
     }
 
+    /// <summary>
+    /// One JSON value as a CLR value. A JSON <c>null</c> stays <c>null</c>.
+    /// <para>
+    /// It used to become <c>string.Empty</c>, and that single fold broke every nullable argument on
+    /// the SECOND turn of a loop. <c>AfMessageMapper.ParseArguments</c> rebuilds each turn's request
+    /// from the session THROUGH this method, so a legal <c>"startLine": null</c> reached the model as
+    /// <c>"startLine": ""</c>; the model copied its own call back, and the host refused it —
+    /// <c>received the string ""</c> — although the call the UI sent the first time was correct.
+    /// </para>
+    /// <para>
+    /// The two are not interchangeable: <c>null</c> is the absence the schema offers
+    /// (<c>int?</c> → <c>["integer","null"]</c>), while an empty string is a VALUE the host reads and
+    /// refuses. <c>mode</c> is the one argument that cannot show the bug: <c>FileWriteModeNames</c>
+    /// resolves empty to <c>overwrite</c> on purpose, which hides the difference instead of removing it.
+    /// </para>
+    /// </summary>
     private static object ConvertJsonElement(JsonElement element)
     {
         return element.ValueKind switch
@@ -99,7 +133,9 @@ public static class JsonUtils
             JsonValueKind.Number => element.TryGetInt64(out var l) ? l : element.GetDouble(),
             JsonValueKind.True => true,
             JsonValueKind.False => false,
-            JsonValueKind.Null => string.Empty,
+            // `null` — NOT string.Empty: see the summary. The `!` states that the dictionary is typed
+            // `object` (see DeserializeParameters), so a null value is invisible to the compiler.
+            JsonValueKind.Null => null!,
             JsonValueKind.Array => element.EnumerateArray().Select(ConvertJsonElement).ToList(),
             JsonValueKind.Object => element.EnumerateObject().ToDictionary(p => p.Name, p => ConvertJsonElement(p.Value)),
             _ => element.GetRawText()

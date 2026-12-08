@@ -183,6 +183,18 @@
     padding: 0.5rem 0.7rem;
 }
 
+/* A branch stopped by one of its limits: warning, not danger - it finished and its answer stands. */
+.subagent-result-stop {
+    border: 1px solid var(--rz-warning);
+    border-radius: 6px;
+    background: rgba(var(--rz-warning-rgb), 0.1);
+    padding: 0.5rem 0.7rem;
+}
+
+.subagent-result-stop .subagent-result-header {
+    color: var(--rz-warning-light);
+}
+
 .subagent-result-header {
     display: flex;
     align-items: center;

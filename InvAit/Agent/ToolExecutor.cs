@@ -364,6 +364,17 @@ public class ToolExecutor
     private async Task<VsResponse> ExecAsync(IReadOnlyDictionary<string, object> args)
     {
         var param = args.GetString("command");
+
+        // A missing command is a REFUSAL, not a run. `null` used to arrive as `""` (the UI folded every
+        // JSON null into an empty string) and executed an empty script; once the UI started preserving
+        // null, the same call reached File.WriteAllText and surfaced as
+        // "Value cannot be null. (Parameter 'contents')" with an ERROR in the output pane — that reads
+        // as a host crash, not as the model's mistake.
+        if (string.IsNullOrWhiteSpace(param))
+        {
+            return new VsResponse { Success = false, Payload = "Command is required." };
+        }
+
         var solutionPath = await GetSolutionPathAsync();
 
         // Лимит приходит из настроек UI общим полем timeoutMs (правило канала — ToolTimeout.Resolve):

@@ -121,7 +121,7 @@ public class AfSubAgentOrchestratorLoopTests
 
         // 45 tool turns + the closing text turn: the loop never stopped at 40.
         Assert.Equal(46, chat.Turns);
-        Assert.DoesNotContain("Iteration limit reached", result.Result);
+        Assert.Equal(SubAgentStopReason.None, branch.StopReason);
     }
 
     [Fact(Timeout = 60000)]
@@ -143,7 +143,15 @@ public class AfSubAgentOrchestratorLoopTests
         Assert.Equal(3, calls.Count);
         Assert.All(calls, call => Assert.NotNull(call.Result));
 
-        Assert.Contains("Iteration limit reached", result.Result);
+        // The cap is a StopReason, not a note glued in front of the answer, and the counters the
+        // header renders are the same numbers the parent reads.
+        Assert.Equal(SubAgentStopReason.IterationLimit, branch.StopReason);
+        Assert.Equal(3, branch.IterationLimit);
+        Assert.Equal(3, branch.IterationsUsed);
+        Assert.Equal(3, branch.ToolCallsUsed);
+
+        Assert.True(result.Success);
+        Assert.Contains("stopped at its iteration limit: 3 of 3 turns used", result.Result);
     }
 
     // ------------------------------------------------------------------------------------
@@ -260,7 +268,7 @@ public class AfSubAgentOrchestratorLoopTests
     // ------------------------------------------------------------------------------------
 
     [Fact(Timeout = 30000)]
-    public async Task Branch_TokenBudget_AccumulatesAcrossTurns()
+    public async Task Branch_TokenBudget_StopsAtTurnBoundary()
     {
         using var chat = CreateChat((i, ct) => ToolCallsThenTextScript(i, toolTurns: 2, null, ct));
         var orchestrator = CreateOrchestrator(chat.Service, profile => profile.MaxTokensPerSubAgent = 20);
@@ -268,13 +276,136 @@ public class AfSubAgentOrchestratorLoopTests
 
         var result = await orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
 
-        Assert.Equal(3, chat.Turns);
+        // Usage is the CONTEXT size of each request (15, 30, 45 — the prompt grows every turn) and
+        // the budget is read from the SESSION total, so it is crossed by turn 2. The budget is now a
+        // STOP condition: the branch never asks for the third turn, which used to be paid for just
+        // to discover afterwards that the budget had been blown.
+        Assert.Equal(2, chat.Turns);
+        Assert.Equal(2, ExecutedToolCalls);
 
-        // Usage is the CONTEXT size of each request (15, 30, 45 — the prompt grows every turn),
-        // so the budget is read from the SESSION total and does not restart per turn.
         var branch = Assert.Single(toolCall.SubAgents!);
-        Assert.Equal(45, branch.TotalTokens);
-        Assert.Contains("Token budget exceeded", result.Result);
+        Assert.Equal(30, branch.TotalTokens);
+        Assert.Equal(SubAgentStopReason.TokenBudget, branch.StopReason);
+        Assert.Equal(20, branch.TokenBudget);
+        Assert.Equal(2, branch.IterationsUsed);
+        Assert.Equal(2, branch.ToolCallsUsed);
+
+        // Stopping at a limit is not a FAILURE: the work that exists is still delivered.
+        Assert.True(result.Success);
+        Assert.Contains("stopped at its token budget: 30 of 20 tokens used", result.Result);
+        Assert.Contains(TurnText(1), result.Result);
+    }
+
+    /// <summary>
+    /// The cap is enforced at the LOOP HEAD, so the interject path (which returns to the head
+    /// without executing a tool batch) cannot buy one extra turn. Without that, a cap of 1 issued a
+    /// second turn and the badge and the parent sentence both read "2 of 1 turns used".
+    /// </summary>
+    [Fact(Timeout = 30000)]
+    public async Task Branch_IterationCap_AppliesToTheInterjectPath()
+    {
+        var toolCall = CreateDelegateTaskCall();
+        using var chat = CreateChat((i, ct) => InterjectAfterTextTurnScript(
+            i, () => { }, () => toolCall.SubAgents![0].TryAddInterject("one more thing"), ct));
+        var orchestrator = CreateOrchestrator(chat.Service, profile => profile.MaxIterationsPerSubAgent = 1);
+
+        var result = await orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
+
+        // The interject WAS accepted (the branch was running), yet the cap wins over it.
+        Assert.Equal(1, chat.Turns);
+
+        var branch = Assert.Single(toolCall.SubAgents!);
+        Assert.Equal(SubAgentStopReason.IterationLimit, branch.StopReason);
+        Assert.Equal(1, branch.IterationLimit);
+        Assert.Equal(1, branch.IterationsUsed);
+        Assert.Contains("stopped at its iteration limit: 1 of 1 turns used", result.Result);
+        Assert.Contains("Hello world!", result.Result);
+    }
+
+    /// <summary>
+    /// A stopped branch keeps the answer it produced BEFORE the turn that hit the cap. Both stop
+    /// paths fire at a turn boundary, i.e. right after a tool-call turn, and a model that asks for
+    /// tools without narrating them ends the run on a contentless message - reading "the last
+    /// assistant message" then reported "returned an empty response" for work that succeeded.
+    /// </summary>
+    [Fact(Timeout = 30000)]
+    public async Task Branch_IterationCap_KeepsTheLastAnswerOfAnEarlierTurn()
+    {
+        using var chat = CreateChat(TextThenToolOnlyScript);
+        var orchestrator = CreateOrchestrator(chat.Service, profile => profile.MaxIterationsPerSubAgent = 2);
+        var toolCall = CreateDelegateTaskCall();
+
+        var result = await orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, chat.Turns);
+        var branch = Assert.Single(toolCall.SubAgents!);
+        Assert.Equal(SubAgentStopReason.IterationLimit, branch.StopReason);
+
+        // Turn 2 carried a tool call and no text at all; the answer of turn 1 is what survives.
+        Assert.Contains(TurnText(0), result.Result);
+        Assert.DoesNotContain("returned an empty response", result.Result);
+    }
+
+    /// <summary>
+    /// A time limit that fires INSIDE the tool batch. The batch swallows the cancellation of its
+    /// run token (it must - the calls still need their results), so the reason has to be recorded
+    /// on the way out; otherwise the branch reported a plain completion and a run that was cut in
+    /// half looked normal to both the parent and the UI.
+    /// </summary>
+    [Fact(Timeout = 30000)]
+    public async Task Branch_TimeLimitDuringToolBatch_ReportsTheReason()
+    {
+        var slow = CreateCountingTool(BuiltInToolEnum.ReadFiles,
+            onExecute: () => Thread.Sleep(TimeSpan.FromSeconds(1.5)));
+        _toolManager.Setup(t => t.GetTool(BuiltInToolEnum.ReadFiles)).Returns(slow);
+
+        using var chat = CreateChat((i, ct) => ToolCallsThenTextScript(i, toolTurns: 5, null, ct));
+        var orchestrator = CreateOrchestrator(chat.Service, profile => profile.MaxExecutionTimePerSubAgent = 1);
+        var toolCall = CreateDelegateTaskCall();
+
+        var result = await orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
+
+        var branch = Assert.Single(toolCall.SubAgents!);
+        Assert.Equal(SubAgentStopReason.TimeLimit, branch.StopReason);
+        // Graceful completion, not a failure: the work that exists is still delivered.
+        Assert.Equal(SubAgentStatus.Completed, branch.Status);
+        Assert.True(result.Success);
+        Assert.Contains("stopped at its time limit", result.Result);
+        Assert.Contains(TurnText(0), result.Result);
+    }
+
+    /// <summary>
+    /// The tool-call badge counts WORK, not calls: a command the user rejected, a tool that is not
+    /// allowed in this mode and a call the batch never reached all produce a Result without ever
+    /// invoking a tool body.
+    /// </summary>
+    [Fact(Timeout = 30000)]
+    public async Task Branch_RejectedToolCall_IsNotCountedAsAUsedCall()
+    {
+        _toolManager
+            .Setup(t => t.GetApprovalModeByToolName(BuiltInToolEnum.ReadFiles))
+            .Returns(ToolApprovalMode.Deny);
+
+        // One turn, so the batch is exactly the two calls of the script (the script repeats itself
+        // on every turn, and an uncapped branch would keep producing more).
+        using var chat = CreateChat(TwoCallsThenStop);
+        var orchestrator = CreateOrchestrator(chat.Service, profile => profile.MaxIterationsPerSubAgent = 1);
+        var toolCall = CreateDelegateTaskCall();
+
+        await orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
+
+        var branch = Assert.Single(toolCall.SubAgents!);
+        var calls = branch.GetMessages().SelectMany(m => m.ToolCalls ?? []).ToList();
+        Assert.Equal(2, calls.Count);
+        Assert.All(calls, call => Assert.NotNull(call.Result));
+
+        // ReadFiles is denied, SearchFiles is allowed: exactly one body ran, so exactly one call is
+        // "used" even though both calls carry a result.
+        Assert.Equal(1, branch.ToolCallsUsed);
+        Assert.Equal(1, ExecutedToolCalls);
+        Assert.NotNull(calls[0].Result);
+        Assert.Null(calls[0].ExecutionStartedAtUtc);
+        Assert.NotNull(calls[1].ExecutionStartedAtUtc);
     }
 
     // ------------------------------------------------------------------------------------
@@ -302,6 +433,35 @@ public class AfSubAgentOrchestratorLoopTests
 
         // No frozen bubble is left behind: every message of the branch is closed.
         Assert.All(branch.GetMessages(), m => Assert.False(m.IsStreaming));
+    }
+
+    /// <summary>
+    /// The UI's Cancel button cancels the same linked source the TIME LIMIT uses, so the reason has
+    /// to be told apart: a limit stop is a COMPLETED branch with a sentence about the limit, this is
+    /// a CANCELLED branch. Without the distinction the branch reported "stopped at its time limit:
+    /// 1 of 0 seconds used" - a limit that is not even configured.
+    /// </summary>
+    [Fact(Timeout = 30000)]
+    public async Task Branch_CancelledByUser_IsNotReportedAsATimeLimit()
+    {
+        var toolCall = CreateDelegateTaskCall();
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using var chat = CreateChat((i, ct) => CancelBranchDuringTurnScript(
+            toolCall, () => cancelled.TrySetResult(), ct));
+        var orchestrator = CreateOrchestrator(chat.Service);
+
+        var run = orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
+
+        await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        var result = await run;
+
+        var branch = Assert.Single(toolCall.SubAgents!);
+        Assert.True(branch.IsCancelledByUser);
+        Assert.Equal(SubAgentStatus.Cancelled, branch.Status);
+        Assert.Equal(SubAgentStopReason.None, branch.StopReason);
+        Assert.DoesNotContain("time limit", result.Result);
+        Assert.Contains("Hello world!", result.Result);
     }
 
     [Fact(Timeout = 30000)]
@@ -387,6 +547,40 @@ public class AfSubAgentOrchestratorLoopTests
         yield return Upd.Text(TurnText(index));
         yield return Upd.Call($"call_{index + 1}", BuiltInToolEnum.ReadFiles);
         yield return Upd.Usage(15 * (index + 1));
+        yield return Upd.Stop();
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>
+    /// Turn 0 answers AND calls a tool; every later turn carries a tool call with no text at all -
+    /// the shape a model produces when it just wants the file read, and the one that made a
+    /// cap-stopped branch lose the answer it had already produced.
+    /// </summary>
+    private static async IAsyncEnumerable<ChatResponseUpdate> TextThenToolOnlyScript(
+        int index, CancellationToken cancellationToken)
+    {
+        await Task.Yield();
+
+        if (index == 0)
+            yield return Upd.Text(TurnText(0));
+
+        yield return Upd.Call($"call_{index + 1}", BuiltInToolEnum.ReadFiles);
+        yield return Upd.Usage(15 * (index + 1));
+        yield return Upd.Stop();
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>
+    /// Turn 1 answers, then cancels the BRANCH (the UI's Cancel button), not the run.
+    /// </summary>
+    private static async IAsyncEnumerable<ChatResponseUpdate> CancelBranchDuringTurnScript(
+        ToolCall toolCall, Action onStreamed, CancellationToken cancellationToken)
+    {
+        await Task.Yield();
+        yield return Upd.Text("Hello world!");
+        toolCall.SubAgents![0].Cancel();
+        onStreamed();
+        yield return Upd.Usage(15);
         yield return Upd.Stop();
         cancellationToken.ThrowIfCancellationRequested();
     }

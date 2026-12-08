@@ -98,6 +98,7 @@ public class SubAgentMessage
             lock (_messagesLock)
                 return [.. _messages];
         }
+#pragma warning disable S4275
         set
         {
             lock (_messagesLock)
@@ -106,6 +107,7 @@ public class SubAgentMessage
                 _messages.AddRange(value);
             }
         }
+#pragma warning restore S4275
     }
 
     /// <summary>
@@ -231,9 +233,53 @@ public class SubAgentMessage
     public DateTime? CompletedAt { get; set; }
 
     /// <summary>
-    /// Total tokens used by the sub-agent.
+    /// Total tokens used by the sub-agent: the CONTEXT POSITION of its last request, not accumulated
+    /// spend (the same number <c>ConversationSession.TotalTokens</c> carries, see
+    /// <c>docs/dev/session-and-context.md</c>).
     /// </summary>
     public int TotalTokens { get; set; }
+
+    // The limits of the RUN, snapshotted when the branch starts, and the counters of what it spent.
+    // They are TRANSIENT for the same reason the conversation is: a branch is not persisted at all
+    // (<see cref="ToolCall.SubAgents"/> is not serialized), so nothing here has a reloaded shape to
+    // be right about. 0 in a limit means DISABLED, exactly like in <see cref="ConnectionProfile"/>.
+    // Snapshot rather than a live read of the profile: the badge reports the limits the branch RAN
+    // under, and a settings edit must not rewrite that.
+
+    /// <summary><c>MaxIterationsPerSubAgent</c> at branch start. 0 = unlimited.</summary>
+    [JsonIgnore]
+    public int IterationLimit { get; set; }
+
+    /// <summary>Turns the branch has started so far.</summary>
+    [JsonIgnore]
+    public int IterationsUsed { get; set; }
+
+    /// <summary><c>MaxTokensPerSubAgent</c> at branch start. 0 = no budget.</summary>
+    [JsonIgnore]
+    public int TokenBudget { get; set; }
+
+    /// <summary><c>MaxExecutionTimePerSubAgent</c> at branch start, seconds. 0 = unlimited.</summary>
+    [JsonIgnore]
+    public int TimeLimitSeconds { get; set; }
+
+    /// <summary>Tool calls the branch actually ran (a call the batch never reached is not one).</summary>
+    [JsonIgnore]
+    public int ToolCallsUsed { get; set; }
+
+    /// <summary>Why the branch stopped early, or <see cref="SubAgentStopReason.None"/>.</summary>
+    [JsonIgnore]
+    public SubAgentStopReason StopReason { get; set; }
+
+    /// <summary>
+    /// The user pressed Cancel on this branch. The run token fires for three different reasons -
+    /// the time limit, the parent's cancellation and this button - and they must not share one
+    /// report: a limit stop is a COMPLETED branch with a sentence about the limit, while this one is
+    /// a CANCELLED branch that the user stopped. Without the flag the time-limit handler claimed
+    /// every cancellation, and a branch cancelled while no time limit was configured told its parent
+    /// "stopped at its time limit: 1 of 0 seconds used".
+    /// </summary>
+    [JsonIgnore]
+    public bool IsCancelledByUser { get; private set; }
 
     /// <summary>
     /// Error message if the sub-agent failed.
@@ -318,6 +364,11 @@ public class SubAgentMessage
     /// </summary>
     public void Cancel()
     {
+        // Set BEFORE taking the source: the branch may be gone already (cts null), and the flag is
+        // what the run's report reads - a cancel that found nothing to cancel still means the user
+        // asked for this branch to stop.
+        IsCancelledByUser = true;
+
         var cts = Interlocked.Exchange(ref _cancelSource, null);
         if (cts is null)
             return;

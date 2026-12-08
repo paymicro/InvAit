@@ -380,7 +380,11 @@ public static class SchemaProcessor
             "integer" => TryConvertTo<int>(inputValue, out var intVal) ? (object?)intVal ?? inputValue : inputValue,
             "number" => TryConvertTo<double>(inputValue, out var doubleVal) ? (object?)doubleVal ?? inputValue : inputValue,
             "boolean" => TryConvertTo<bool>(inputValue, out var boolVal) ? (object?)boolVal ?? inputValue : inputValue,
-            "string" => inputValue?.ToString() ?? string.Empty,
+            // A JSON `null` stays `null`, like everywhere else: this dictionary is what reaches an MCP
+            // server, and `""` is a VALUE it reads as an empty string. The fold was invisible while the
+            // UI turned every null into `""` before it got here (JsonUtils.ConvertJsonElement); fixing
+            // that one place would have left `{"query": null}` answered as `""` on the MCP channel.
+            "string" => inputValue is null ? null! : inputValue.ToString() ?? string.Empty,
             "array" => ConvertArrayValue(inputValue, propDef.Items, currentDepth, maxDepth),
             "object" => ConvertObjectValue(inputValue, propDef, currentDepth, maxDepth),
             _ => inputValue // Default: return as is if type is unknown or null

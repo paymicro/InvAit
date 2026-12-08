@@ -73,6 +73,20 @@ public class EditPayloadTests
         Assert.Equal(expected, Assert.Single(edits).ApproximateLine);
     }
 
+    [Fact]
+    public void TryParse_NullHint_IsNoHint()
+    {
+        // The schema declares ["integer","null"] and the refusal sentence promises "or null", so the
+        // null spelling must be ACCEPTED (no hint), not merely never refused as `""`. Without this,
+        // turning `JsonValueKind.Null` into `LineNumberRead.Invalid` in `JsonShape` kept the whole suite
+        // green while breaking every second-turn `edit_file` — the UI replays the model's own call.
+        Assert.True(
+            Parse("""[{"oldStr":"a","newStr":"b","approximateLine":null}]""", out var edits, out var refusal),
+            refusal);
+
+        Assert.Null(Assert.Single(edits).ApproximateLine);
+    }
+
     [Theory]
     [InlineData("""[{"oldStr":"a","newStr":"b","approximateLine":1e400}]""")]
     [InlineData("""[{"oldStr":"a","newStr":"b","approximateLine":2147483648}]""")]

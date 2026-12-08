@@ -295,6 +295,202 @@ public class SubAgentViewTests : BunitContext
 
     #endregion
 
+    #region Limit badges and the stop line
+
+    /// <summary>
+    /// A badge exists only when the LIMIT exists: MaxIterationsPerSubAgent = 0 means unlimited, and
+    /// "3/0" would read as a limit that is already blown.
+    /// </summary>
+    [Fact]
+    public void ShouldNotRenderIterationBadge_WhenLimitDisabled()
+    {
+        var subAgent = CreateSubAgent(SubAgentStatus.Running);
+        subAgent.IterationLimit = 0;
+        subAgent.IterationsUsed = 3;
+
+        var cut = Render<SubAgentView>(parameters => parameters.Add(p => p.SubAgent, subAgent));
+
+        Assert.Empty(cut.FindAll($"[title='{SharedResource.MaxIterationsPerSubAgent}']"));
+    }
+
+    [Fact]
+    public void ShouldRenderIterationBadge_AsCurrentOverMax()
+    {
+        var subAgent = CreateSubAgent(SubAgentStatus.Running);
+        subAgent.IterationLimit = 50;
+        subAgent.IterationsUsed = 3;
+
+        var cut = Render<SubAgentView>(parameters => parameters.Add(p => p.SubAgent, subAgent));
+
+        var badge = Assert.Single(cut.FindAll($"[title='{SharedResource.MaxIterationsPerSubAgent}']"));
+        Assert.Contains("3/50", badge.TextContent);
+    }
+
+    [Fact]
+    public void ShouldRenderTokenBudget_OnlyWhenBudgetSet()
+    {
+        // The two states answer DIFFERENT questions and are labelled differently on purpose: without a
+        // budget the number is the context position, with one it is spent-of-limit. The tooltip is what
+        // carries that difference, so each state is asserted through its OWN title — pinning both
+        // against one key made the unbudgeted half unreachable and left this test permanently red.
+        var unbudgeted = CreateSubAgent(SubAgentStatus.Running, totalTokens: 1234);
+        var plain = Render<SubAgentView>(parameters => parameters.Add(p => p.SubAgent, unbudgeted));
+        Assert.Contains("1234", Assert.Single(plain.FindAll($"[title='{SharedResource.ContextWindow}']")).TextContent);
+
+        var budgeted = CreateSubAgent(SubAgentStatus.Running, totalTokens: 1234);
+        budgeted.TokenBudget = 10_000;
+        var withBudget = Render<SubAgentView>(parameters => parameters.Add(p => p.SubAgent, budgeted));
+        Assert.Contains("1234/10000",
+            Assert.Single(withBudget.FindAll($"[title='{SharedResource.MaxTokensPerSubAgent}']")).TextContent);
+    }
+
+    /// <summary>
+    /// The time badge is a separate component with its own ticker, so it must be found in the
+    /// header even though SubAgentView itself only re-renders on branch events.
+    /// </summary>
+    [Fact]
+    public void ShouldRenderTimeBadge_AsSpentOverLimit_InMss()
+    {
+        var subAgent = CreateSubAgent(SubAgentStatus.Running);
+        subAgent.TimeLimitSeconds = 300;
+        subAgent.StartedAt = DateTime.Now.AddSeconds(-45);
+
+        var cut = Render<SubAgentView>(parameters => parameters.Add(p => p.SubAgent, subAgent));
+
+        var badge = Assert.Single(cut.FindAll($"[title='{SharedResource.MaxExecutionTimePerSubAgent}']"));
+        // m:ss on BOTH sides, the same formatting a tool countdown uses (ClockText). The spent side
+        // is measured from a wall-clock start, so a stalled test run must not turn this red.
+        Assert.Matches(@"0:4\d/5:00", badge.TextContent);
+    }
+
+    [Fact]
+    public void ShouldNotRenderTimeBadge_WhenTimeLimitDisabled()
+    {
+        var subAgent = CreateSubAgent(SubAgentStatus.Running);
+        subAgent.TimeLimitSeconds = 0;
+
+        var cut = Render<SubAgentView>(parameters => parameters.Add(p => p.SubAgent, subAgent));
+
+        Assert.Empty(cut.FindAll($"[title='{SharedResource.MaxExecutionTimePerSubAgent}']"));
+    }
+
+    [Fact]
+    public void ShouldRenderToolCallBadge_OnlyWhenSomethingRan()
+    {
+        var idle = CreateSubAgent(SubAgentStatus.Running);
+        var idleCut = Render<SubAgentView>(parameters => parameters.Add(p => p.SubAgent, idle));
+        Assert.Empty(idleCut.FindAll($"[title='{SharedResource.ToolCalls}']"));
+
+        var busy = CreateSubAgent(SubAgentStatus.Running);
+        busy.ToolCallsUsed = 12;
+        var busyCut = Render<SubAgentView>(parameters => parameters.Add(p => p.SubAgent, busy));
+        Assert.Equal("12",
+            Assert.Single(busyCut.FindAll($"[title='{SharedResource.ToolCalls}']")).TextContent.Trim());
+    }
+
+    /// <summary>
+    /// The stop reason is VISIBLE, and it is not the failure box: a branch that hit its limit is
+    /// completed, its answer stands.
+    /// </summary>
+    [Fact]
+    public void ShouldRenderStopLine_WhenBranchStoppedAtLimit()
+    {
+        var subAgent = CreateSubAgent(SubAgentStatus.Completed);
+        subAgent.StopReason = SubAgentStopReason.IterationLimit;
+        subAgent.IterationLimit = 50;
+        subAgent.IterationsUsed = 50;
+
+        var cut = Render<SubAgentView>(parameters => parameters.Add(p => p.SubAgent, subAgent));
+
+        var stop = cut.Find(".subagent-result-stop");
+        Assert.Contains(SharedResource.SubAgentStoppedEarly, stop.TextContent);
+        Assert.Contains("50", stop.TextContent);
+        Assert.Throws<ElementNotFoundException>(() => cut.Find(".subagent-result-error"));
+    }
+
+    [Fact]
+    public void ShouldNotRenderStopLine_WhenBranchEndedOnItsOwn()
+    {
+        var subAgent = CreateSubAgent(SubAgentStatus.Completed);
+
+        var cut = Render<SubAgentView>(parameters => parameters.Add(p => p.SubAgent, subAgent));
+
+        Assert.Throws<ElementNotFoundException>(() => cut.Find(".subagent-result-stop"));
+    }
+
+    /// <summary>
+    /// A counter changes at a TURN BOUNDARY: no new message, no status change, no token through a
+    /// message - only Revision. Without the counters in the structural part of HasChanges the
+    /// header keeps the old number until an unrelated token arrives, and the whole point of the
+    /// badge is to be readable while the branch is quiet.
+    /// <para>
+    /// The verdict is asserted on <c>HasChanges</c> itself, not on the markup: the throttling base
+    /// class has render paths that bypass the check, so a markup assertion passes on bUnit even
+    /// when the change detection is blind (and would prove nothing).
+    /// </para>
+    /// </summary>
+    [Fact]
+    public async Task CounterChange_Alone_RepaintsHeader()
+    {
+        var subAgent = CreateSubAgent(SubAgentStatus.Running);
+        subAgent.IterationLimit = 50;
+
+        var cut = Render<SubAgentView>(parameters => parameters.Add(p => p.SubAgent, subAgent));
+        await SettleAsync(cut.Instance, subAgent);
+        Assert.Contains("0/50", cut.Markup);
+
+        // ONLY the counters move - no new message, no status change, no token through a message,
+        // which is exactly the turn boundary the badges report. Before the counters joined the
+        // structural verdict NOTHING repainted the header here and the badge stayed at 0/50 until
+        // an unrelated token arrived.
+        subAgent.IterationsUsed = 7;
+        subAgent.ToolCallsUsed = 3;
+        subAgent.NotifyStateChanged();
+
+        await cut.WaitForAssertionAsync(() =>
+        {
+            Assert.Contains("7/50", cut.Markup);
+            Assert.Equal("3",
+                Assert.Single(cut.FindAll($"[title='{SharedResource.ToolCalls}']")).TextContent.Trim());
+        });
+    }
+
+    /// <summary>
+    /// Runs a few notifications until the component reports "nothing changed".
+    /// <para>
+    /// Needed because the throttling base class records its snapshot only in <c>OnRendered</c>, and
+    /// the FIRST render does not go through <c>ShouldRender</c> - a freshly rendered component still
+    /// reports a change (its status snapshot is still the default) until one real re-render
+    /// completes. Asserting the counters against such a component would prove nothing: the stale
+    /// status alone would carry the render.
+    /// </para>
+    /// </summary>
+    private static async Task SettleAsync(SubAgentView view, SubAgentMessage subAgent)
+    {
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            if (!HasChanges(view))
+                return;
+
+            subAgent.NotifyStateChanged();
+            await Task.Delay(120, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Fail("the component never settled to \"no changes\"");
+    }
+
+    /// <summary>
+    /// <c>HasChanges</c> is the component's change-detection contract and lives behind the
+    /// throttling base class; there is no public surface that answers "would this render?"
+    /// without rendering.
+    /// </summary>
+    private static bool HasChanges(SubAgentView view)
+        => (bool)typeof(SubAgentView)
+            .GetMethod("HasChanges", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .Invoke(view, null)!;
+
+    #endregion
+
     #region Toggle (Expand/Collapse) Tests
 
     [Fact]

@@ -148,6 +148,20 @@ public class VisualChatMessage
     public bool IsTechnical { get; set; }
 
     /// <summary>
+    /// The summary that compression put in place of a collapsed slice of the history
+    /// (<c>ChatService</c> creates exactly one per compression).
+    /// <para>
+    /// It is an Assistant message with content, which is what makes the flag necessary: anything
+    /// asking "what did the agent say" would otherwise be able to answer with the summarizer's own
+    /// prose. A sub-agent branch reports the last answer WITH content to its parent, and after a
+    /// mid-run compression the only such message of a branch that then ran into a limit was the
+    /// summary — so the delegating agent received "Here is a summary of the conversation so far…"
+    /// as the deliverable of a task that produced nothing.
+    /// </para>
+    /// </summary>
+    public bool IsCompressedSummary { get; set; }
+
+    /// <summary>
     /// Creates a technical note (see <see cref="IsTechnical"/>).
     /// </summary>
     /// <param name="content">

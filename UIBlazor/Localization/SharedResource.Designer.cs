@@ -718,6 +718,15 @@ namespace UIBlazor.Localization {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Empty response from the model — retry budget exhausted (max {0})..
+        /// </summary>
+        public static string EmptyResponseAfterRetries {
+            get {
+                return ResourceManager.GetString("EmptyResponseAfterRetries", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to Base URL.
         /// </summary>
         public static string Endpoint {
@@ -763,6 +772,33 @@ namespace UIBlazor.Localization {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Extra headers.
+        /// </summary>
+        public static string ExtraHeaders {
+            get {
+                return ResourceManager.GetString("ExtraHeaders", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Authorization header with ApiKey..
+        /// </summary>
+        public static string ExtraHeadersIsEmpty {
+            get {
+                return ResourceManager.GetString("ExtraHeadersIsEmpty", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Extra payload.
+        /// </summary>
+        public static string ExtraPayload {
+            get {
+                return ResourceManager.GetString("ExtraPayload", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to append.
         /// </summary>
         public static string FileModeAppend {
@@ -777,6 +813,15 @@ namespace UIBlazor.Localization {
         public static string FileModeOverwrite {
             get {
                 return ResourceManager.GetString("FileModeOverwrite", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to The arguments are still arriving — the mode is not known yet. It is read from the call once they are complete..
+        /// </summary>
+        public static string FileModePendingTooltip {
+            get {
+                return ResourceManager.GetString("FileModePendingTooltip", resourceCulture);
             }
         }
         
@@ -808,47 +853,11 @@ namespace UIBlazor.Localization {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to The arguments are still arriving — the mode is not known yet. It is read from the call once they are complete..
-        /// </summary>
-        public static string FileModePendingTooltip {
-            get {
-                return ResourceManager.GetString("FileModePendingTooltip", resourceCulture);
-            }
-        }
-        
-        /// <summary>
         ///   Looks up a localized string similar to The host refuses this call: &apos;{0}&apos; is not a known mode. Use overwrite, append or prepend..
         /// </summary>
         public static string FileModeUnknownTooltip {
             get {
                 return ResourceManager.GetString("FileModeUnknownTooltip", resourceCulture);
-            }
-        }
-        
-        /// <summary>
-        ///   Looks up a localized string similar to Extra headers.
-        /// </summary>
-        public static string ExtraHeaders {
-            get {
-                return ResourceManager.GetString("ExtraHeaders", resourceCulture);
-            }
-        }
-        
-        /// <summary>
-        ///   Looks up a localized string similar to Authorization header with ApiKey..
-        /// </summary>
-        public static string ExtraHeadersIsEmpty {
-            get {
-                return ResourceManager.GetString("ExtraHeadersIsEmpty", resourceCulture);
-            }
-        }
-        
-        /// <summary>
-        ///   Looks up a localized string similar to Extra payload.
-        /// </summary>
-        public static string ExtraPayload {
-            get {
-                return ResourceManager.GetString("ExtraPayload", resourceCulture);
             }
         }
         
@@ -1276,11 +1285,11 @@ namespace UIBlazor.Localization {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to Empty response from the model.
+        ///   Looks up a localized string similar to Dismiss retry note.
         /// </summary>
-        public static string EmptyResponseAfterRetries {
+        public static string RetryNoteDismiss {
             get {
-                return ResourceManager.GetString("EmptyResponseAfterRetries", resourceCulture);
+                return ResourceManager.GetString("RetryNoteDismiss", resourceCulture);
             }
         }
         
@@ -1290,15 +1299,6 @@ namespace UIBlazor.Localization {
         public static string RetryNoteEmptyResponse {
             get {
                 return ResourceManager.GetString("RetryNoteEmptyResponse", resourceCulture);
-            }
-        }
-        
-        /// <summary>
-        ///   Looks up a localized string similar to Dismiss retry note.
-        /// </summary>
-        public static string RetryNoteDismiss {
-            get {
-                return ResourceManager.GetString("RetryNoteDismiss", resourceCulture);
             }
         }
         
@@ -1564,6 +1564,42 @@ namespace UIBlazor.Localization {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Stopped early.
+        /// </summary>
+        public static string SubAgentStoppedEarly {
+            get {
+                return ResourceManager.GetString("SubAgentStoppedEarly", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Stopped at the iteration limit: {0} of {1} turns used..
+        /// </summary>
+        public static string SubAgentStoppedIterationLimit {
+            get {
+                return ResourceManager.GetString("SubAgentStoppedIterationLimit", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Stopped at the time limit: {0} of {1} seconds used..
+        /// </summary>
+        public static string SubAgentStoppedTimeLimit {
+            get {
+                return ResourceManager.GetString("SubAgentStoppedTimeLimit", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Stopped at the token budget: {0} of {1} tokens used..
+        /// </summary>
+        public static string SubAgentStoppedTokenBudget {
+            get {
+                return ResourceManager.GetString("SubAgentStoppedTokenBudget", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to System prompt.
         /// </summary>
         public static string SubAgentSystemPrompt {
@@ -1650,6 +1686,15 @@ namespace UIBlazor.Localization {
         public static string ToolBuild {
             get {
                 return ResourceManager.GetString("ToolBuild", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Tool calls.
+        /// </summary>
+        public static string ToolCalls {
+            get {
+                return ResourceManager.GetString("ToolCalls", resourceCulture);
             }
         }
         

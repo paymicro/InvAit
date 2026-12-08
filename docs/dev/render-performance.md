@@ -54,6 +54,20 @@ Consequences when editing:
   `HasChanges`, raised by `RequestViewRender()`. Deriving the verdict from the model alone made the
   interject input appear only when the branch emitted its next token — and the old workaround lied
   to the model by bumping `Revision` for a pure view change.
+- **So is every number the component DISPLAYS, even when no message carries it.** The sub-agent
+  limit badges (`IterationsUsed`, `ToolCallsUsed`, `TotalTokens`) and its stop line (`StopReason`)
+  change at a turn boundary, which bumps `Revision` and nothing else: `ShouldRender` ran `HasChanges`
+  on the slow path, found no new message and no status change, and vetoed the render — the badge kept
+  its first value until an unrelated token happened to arrive. The same rule covers the markers
+  `ChatMessageView` compares (a tool call's `ApprovalStatus`, whether it has a result,
+  `ArgumentsOpen`, the arguments LENGTH) and the visibility conditions of a sub-agent badge
+  (`IterationsUsed`/`IterationLimit > 0`, `TotalTokens`/`TokenBudget`, `ToolCallsUsed > 0`,
+  `TimeLimitSeconds > 0`).
+
+  `Timings` and `Model` are NOT in that list, although `ChatMessageView` shows both: they are plain
+  properties with no notification, and they repaint only because a timings write always happens while
+  `IsStreaming` (or in the `finally` that clears it). Any future mutation outside a stream — a
+  recomputed timing, a regenerate path reusing a message — needs its own comparison first.
 
 ### Testing a view-state render: bUnit JSInterop is Strict
 
@@ -74,6 +88,24 @@ Two rules follow:
 - **Assert the interop you registered.** A setup nobody asserts turns a dropped call into a silent
   pass: the reveal test now also asserts `focusSubAgentInput` was invoked once with the branch id,
   so removing the focus call fails the test instead of leaving an unused handler behind.
+
+## The two shared clocks
+
+`ToolTimeoutBadge` and `SubAgentTimeBadge` answer different questions — time LEFT before a tool is
+killed versus time SPENT against a branch limit — so they stay two components. What they share has
+exactly one home each:
+
+- **`Utils/ClockText.Format`** — the m:ss digits. Two copies would round differently (ceil for a
+  countdown, round for a measurement) and the same second would read as two different quantities in
+  two badges sitting next to each other.
+- **`Utils/TickingClock`** — an interval plus "re-render only when the string changed". The snapshot
+  it compares must encode EVERYTHING the badge shows, style flags included: a countdown frozen at
+  `0:00` keeps the same digits while the badge turns red. Its callback is wrapped like its snapshot,
+  because a throw on a thread-pool thread does not fail a render — it takes the runtime down.
+
+Neither component inherits `ThrottledComponentBase`: the subclassing gate is driven by
+`HasChanges`, and a clock that must tick while the rest of the block is idle cannot live behind a
+verdict about the model.
 
 ## A collapsed `Details` is not in the DOM
 

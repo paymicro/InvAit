@@ -130,7 +130,9 @@ the switch so the remainder runs under the new mode — the handler receives one
 
 **Iteration caps are per caller and independent.** `MaxIterationsPerSubAgent` (default 50, `0` =
 unlimited) applies to branches only; there is no cap on the main agent. A capped branch still
-executes the calls of its final turn — their results belong in the history.
+executes the calls of its final turn — their results belong in the history. The cap is one of three
+limits a branch runs under; how they stop it and what the parent is told is covered in
+[the three limits of a branch](#the-three-limits-of-a-branch).
 
 **Cancellation is never translated into a tool result.** A `Cancelled` outcome means "the tool was
 never finished", and it must stay an `OperationCanceledException` on the run token all the way up:
@@ -207,14 +209,15 @@ survives the run. A batch where nothing produced text yet still returns plain
 sees the OUTER branch's time limit on its own token, so no user is involved there.
 
 **Only an exception makes a branch FAILED.** A branch that stopped at the time limit, the iteration
-cap or the token budget counts as finished: its block carries the note it appended, it is absent
+cap or the token budget counts as finished: its block carries the stop sentence, it is absent
 from the `N of M` line, and the batch keeps `Success = true`. One failed branch is enough to turn the
 batch into `Success = false`: the tool call completed, but not with what the parent asked for.
 
-A branch that died mid-run keeps what it answered before — `LastResponseSuffix` reads the last
-assistant message WITH content, because a branch that answered and then issued a tool call ends on a
-contentless tool-call turn. That partial answer is the only part the parent can still use, and the
-same suffix reports the last answer next to the time limit.
+A branch that died mid-run keeps what it answered before — the answer is the last assistant message
+WITH content, because a branch that answered and then issued a tool call ends on a contentless
+tool-call turn. That partial answer is the only part the parent can still use, and the same helper
+feeds the time-limit report and the plain answer of a stopped branch
+(see [the three limits of a branch](#the-three-limits-of-a-branch)).
 
 `ErrorMessage` always carries that same `N of M …` sentence — for a single failed task too, where
 the report itself has no trailer. Nothing reads it for this tool (the payload exists, so `Convert`
@@ -227,7 +230,103 @@ batch is composed even when the batch PLUMBING breaks (a UI subscriber throwing 
 `RunBatchAsync` catches that separately from cancellation and reports what finished, instead of
 replacing the whole delegation with "The tool call was not executed".
 
+## The three limits of a branch
+
+A branch runs under `MaxIterationsPerSubAgent`, `MaxTokensPerSubAgent` and
+`MaxExecutionTimePerSubAgent` (`0` disables each). All three are **snapshotted onto the
+`SubAgentMessage` when the branch starts** (`IterationLimit`, `TokenBudget`, `TimeLimitSeconds`) and
+the loop reads the snapshot. A badge rendered from the live profile would describe the current
+SETTING rather than the run: editing a slider mid-flight, or later, would rewrite the history of a
+branch that never obeyed the new number. `MaxRetries`, `TokensToCompress` and `MaxSubAgentDepth` are
+still read live: they shape behaviour, not a reported number. So is `MaxExecutionTimePerSubAgent` in
+`ToolCallBlock.BadgeTimeoutMs` — the one place where a limit still reaches the UI from the profile
+rather than from the snapshot; it feeds the tool badge of the `delegate_task` call, whose own
+countdown is not rendered for this tool (the branch clocks are the `SubAgentTimeBadge`s).
+
+| Limit | Where it fires | What the branch does |
+|---|---|---|
+| iterations | at the loop HEAD, before the LLM call | stops; the previous turn's tool batch was already executed |
+| tokens | at the loop HEAD, after the compression gate | stops before the next LLM call |
+| time | as a `CancelAfter` on the linked run token | the loop (mid-batch) or the outer catch stamps the reason; the branch completes |
+
+Both boundary checks sit at the loop head because that is the one place every path returns to,
+including the interject `continue` that never sees a tool batch: a cap only enforced after a batch
+let such a run issue a turn past its own limit and report "2 of 1 turns used" to its parent.
+
+The token budget used to be a post-mortem: the check sat after the loop and only appended a warning,
+so the setting bounded nothing. It now prevents work — and it sits AFTER the compression gate,
+because a branch that has just compacted its history is back under the budget and must keep going.
+
+**The budget is a CONTEXT-SIZE ceiling, not accumulated spend.** `ConversationSession.TotalTokens` is
+the position of the next request (`CaptureUsage` *assigns* it, compression re-arms it), so twenty
+turns at 9k with a 10k budget are never stopped while billing far more than 10k. What the setting
+bounds is the size of one request, which is what a stop can act on —
+see [session-and-context.md](session-and-context.md).
+
+A limit that stops nothing is not reported. A branch that crosses the budget on the turn that also
+finishes it ended on its own answer; labelling that run "stopped at its token budget" would be a lie
+about why it stopped. The numbers still show in the header badge.
+
+A time limit that fires INSIDE a tool batch is reported too. The batch swallows the cancellation of
+its run token (it must — the calls still need their results), so the reason is stamped on the way
+out: without that, a run cut in half looked like a plain completion to both the parent and the UI.
+
+**A stopped branch is COMPLETED, not failed** (`SubAgentStopReason` is separate from
+`SubAgentStatus`): its answer stands, it is absent from the `N of M` line and a batch of stopped
+branches keeps `Success = true`. The status says what the branch IS, the reason says why it stopped
+early.
+
+**The answer is the content of the last assistant message that carried any.** For a branch that ends
+on its own that is simply its last message. A branch CUT SHORT is the exception that matters: on the
+tool-call path both boundary stops fire right after a tool-call turn, and a model that asks for tools
+without narrating
+them leaves a contentless last message — reading *that* one reported "returned an empty response" for
+work that had already succeeded, on exactly the paths that add "its work may be incomplete".
+
+**A compression summary is not an answer.** It is an `Assistant` message with content, so asking
+"the last message that carried any" could return the summarizer's own prose — a branch that compacted
+and then ran into a limit reported "Here is a summary of the conversation so far…" as its
+deliverable. `VisualChatMessage.IsCompressedSummary` marks it and the lookup skips it.
+
+A branch cancelled from the UI is CANCELLED, not stopped at a limit. The run token fires for the time
+limit, for the parent's cancellation and for that button; `SubAgentMessage.IsCancelledByUser` tells
+the third apart, because "stopped at its time limit: 1 of 0 seconds used" is a nonsense sentence for
+a run with no time limit configured.
+
+The report is the trailer every limit shares (`SubAgentStopReport.ToParentText`), e.g.
+`(Sub-agent stopped at its token budget: 12340 of 10000 tokens used, so its work may be incomplete.)`.
+The UI shows its own LOCALIZED sentence in the branch body, built from the same two numbers; only the
+wording differs, never the values. It is a trailer for the same reason the `N of M` summary is one
+(`ToolResult.TruncateContent` keeps the tail). The time limit now reports the same way — its sentence
+used to be PREPENDED to the answer, which the tail-keeping truncation threw away first. Notes of the
+run (`(Tool batch failed: …)`, `(No output after N attempt(s).)`) travel with the reason on every
+exit path, so a cut-short branch keeps its diagnostics.
+
+**The header shows current/max; a counter with no configured maximum is a bare count.** Iterations
+(`3/50`), tokens (`1234/10000`) and tool calls (`12`) are text badges, the clock is
+`SubAgentTimeBadge` (`0:45/5:00`). Iterations and the clock exist only when their limit does — `3/0`
+reads as a limit that is already blown. The token badge is the exception: it appears as soon as tokens
+are spent — or a budget is configured, which shows `0/10000` before the first turn — and it simply
+drops the denominator when no budget is set, because the size of the context this branch carries is
+worth showing on its own.
+
+`ToolCallsUsed` counts WORK: a call counts when its execution clock was stamped, so a rejected
+approval and a tool that is not allowed in this mode — both of which produce a result — are not
+included. `ask_user` is the one exception, because it answers from its waiter before any tool body
+runs and never earns a stamp; it counts when the answer actually arrived, not when the waiter was
+cancelled.
+
+None of it survives a reload, and not because of the counters: `ToolCall.SubAgents` is `[JsonIgnore]`,
+so a restored session has no branch block at all (a whole branch is not persisted, its `Messages`
+least of all).
+
+**The counters are part of `SubAgentView.HasChanges`.** A turn boundary bumps `Revision` and nothing
+else — no new message, no status change, no token through a message — so leaving them out of the
+structural verdict froze the badge at its first value (see the change-detection rules in
+[render-performance.md](render-performance.md)).
+
 ## Related
 
 - Transport, timeouts and retries: [llm-transport.md](llm-transport.md)
-- What `BuildWire` validates: [session-and-context.md](session-and-context.md)
+- What `BuildWire` validates, and what the token numbers mean: [session-and-context.md](session-and-context.md)
+- What a rendered token costs, and why a counter must be in `HasChanges`: [render-performance.md](render-performance.md)
