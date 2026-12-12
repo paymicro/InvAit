@@ -308,6 +308,58 @@ public class ToolCallBlockTests : BunitContext
     #region Arguments Rendering Tests
 
     [Fact]
+    public void EditFileTool_ArgumentsOpen_UnusableEdits_HidesRawJson()
+    {
+        // todo.md: "edit_file при поточном рендеринге неправильно рендерится как обычный json".
+        // Mid-stream the payload is a PARTIAL JSON object — `edits` may be absent, cut mid-value
+        // or not yet parseable. The strict parse answered "absent" for every such frame, so the
+        // raw JSON view flashed next to the growing diff. A partial payload is "still arriving",
+        // not "wrong": the raw view must appear only once the arguments are FINAL
+        // (`ArgumentsOpen` cleared by PrepareToolsForApprovals).
+        var cut = Render<ToolCallBlock>(parameters => parameters
+            .Add(p => p.ToolCall, CreateReadyCall(BuiltInToolEnum.EditFile, """{"filePath":"src/App.cs"}""")));
+        cut.Instance.ToolCall.ArgumentsOpen = true;
+        cut.Render();
+
+        // The diff view owns the header (the path is already readable); the raw JSON stays hidden
+        // while the stream is open — even though `edits` is absent and would be refused if final.
+        Assert.NotNull(cut.Find(".diffview-stub"));
+        Assert.Throws<ElementNotFoundException>(() => cut.Find(".jsonargs-stub"));
+    }
+
+    [Fact]
+    public void EditFileTool_ArgumentsOpen_PartialEdits_RenderAsDiff()
+    {
+        // The second half of the same bug: a chunk cut mid-value (`"newStr":"Cons` — no closing
+        // quote, no closing brace) used to fail the strict parse, so `edits` read as absent and
+        // the diff body was EMPTY while the stream was running. The tolerant parse now repairs the
+        // tail the way JsonArgsView does, so the already-arrived part of the edit renders as a diff.
+        var cut = Render<ToolCallBlock>(parameters => parameters
+            .Add(p => p.ToolCall, CreateReadyCall(BuiltInToolEnum.EditFile,
+                """{"filePath":"src/App.cs","edits":[{"oldStr":"a","newStr":"Cons"}""")));
+        cut.Instance.ToolCall.ArgumentsOpen = true;
+        cut.Render();
+
+        // One edit arrived (partially) — it must be in the diff, not swallowed by a parse failure.
+        Assert.NotNull(cut.Find(".diffview-stub"));
+        Assert.Equal(1, _capturedEditCount);
+        Assert.Throws<ElementNotFoundException>(() => cut.Find(".jsonargs-stub"));
+    }
+
+    [Fact]
+    public void EditFileTool_ArgumentsClosed_UnusableEdits_ShowsRawJson()
+    {
+        // The negative twin: once the arguments are final, an unusable `edits` IS a wrong payload
+        // the user is about to approve — the raw view must come back (the approval gate must never
+        // be blank). ArgumentsOpen defaults to false on a loaded/replayed call.
+        var cut = Render<ToolCallBlock>(parameters => parameters
+            .Add(p => p.ToolCall, CreateReadyCall(BuiltInToolEnum.EditFile, """{"filePath":"src/App.cs"}""")));
+
+        Assert.NotNull(cut.Find(".diffview-stub"));
+        Assert.NotNull(cut.Find(".jsonargs-stub"));
+    }
+
+    [Fact]
     public void GenericTool_RendersJsonArgsView_WithRawArguments()
     {
         // Arrange

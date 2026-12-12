@@ -1087,6 +1087,15 @@ namespace UIBlazor.Localization {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Open the edited file in the editor.
+        /// </summary>
+        public static string OpenFileAfterEdit {
+            get {
+                return ResourceManager.GetString("OpenFileAfterEdit", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to Open in IDE.
         /// </summary>
         public static string OpenFileInIde {

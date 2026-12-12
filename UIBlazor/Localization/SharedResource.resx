@@ -384,6 +384,9 @@
   <data name="ToolRequestTimeoutSec" xml:space="preserve">
     <value>Tool result timeout</value>
   </data>
+  <data name="OpenFileAfterEdit" xml:space="preserve">
+    <value>Open the created or edited file in the editor</value>
+  </data>
   <data name="HttpTimeoutSec" xml:space="preserve">
     <value>Http request timeout</value>
   </data>

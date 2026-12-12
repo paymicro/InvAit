@@ -108,6 +108,11 @@
                         <div class="@(state.IsEnabled ? "category-tools-visible" : "category-tools-hidden")">
                             @if (state.IsEnabled)
                             {
+                                if (category is ToolCategory.WriteFiles)
+                                {
+                                    <CheckBox Text="@SharedResource.OpenFileAfterEdit" @bind-Value=@ToolManager.Current.OpenFileAfterEdit Style="margin: 0 1.5rem 0.5rem;" />
+                                }
+
                                 var categoryTools = ToolManager.GetAvailableBuiltInTools().Where(t => t.Category == category).ToList();
                                 if (categoryTools.Count > 1)
                                 {

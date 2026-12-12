@@ -13,6 +13,12 @@ public class ToolSettings : BaseOptions
         };
 
     /// <summary>
+    /// Открывать ли файл в редакторе IDE после успешной записи <c>edit_file</c> или <c>create_file</c>.
+    /// UI-кнопка «открыть в IDE» на DiffView остаётся независимо от настройки.
+    /// </summary>
+    public bool OpenFileAfterEdit { get; set => SetIfChanged(ref field, value); } = true;
+
+    /// <summary>
     /// Список выключенных тулзов
     /// </summary>
     public List<string> DisabledTools { get; set; } = [];

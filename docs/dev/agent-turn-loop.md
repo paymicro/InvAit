@@ -325,6 +325,23 @@ else — no new message, no status change, no token through a message — so lea
 structural verdict froze the badge at its first value (see the change-detection rules in
 [render-performance.md](render-performance.md)).
 
+## Post-execution UI side effects
+
+After a successful `edit_file` or `create_file` the UI may open the file in the editor.
+This is a fire-and-forget side effect: the result is already committed to the session and
+sent back to the model before the open starts, so a failure to reveal the tab (e.g. the file
+was deleted between the write and the open) must not cancel the edit itself.
+
+The setting `ToolSettings.OpenFileAfterEdit` (default `true`) controls this; the checkbox
+lives in the Tools tab of `SettingsDialog`. A sub-agent handler (`AfSubAgentOrchestrator`)
+has no `IVsBridge` and never opens files, regardless of the setting.
+
+The open is fired from `ToolCallHandler.ProcessToolCallsAsync` (sequential batch), after
+`toolCall.Result` is assigned but before `MarkExecutionFinished`. It is NOT fired for a
+failed tool call (`result.Success == false`).
+
+Tests: `UIBlazor.Tests/Services/ToolCallHandlerOpenFileAfterEditTests.cs`.
+
 ## Related
 
 - Transport, timeouts and retries: [llm-transport.md](llm-transport.md)

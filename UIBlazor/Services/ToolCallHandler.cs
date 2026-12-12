@@ -3,7 +3,7 @@ using Shared.Contracts.Mcp;
 
 namespace UIBlazor.Services;
 
-public class ToolCallHandler(IToolManager toolManager) : IToolCallHandler
+public class ToolCallHandler(IToolManager toolManager, UIBlazor.VS.IVsBridge? vsBridge = null) : IToolCallHandler
 {
     internal readonly ConcurrentDictionary<string, ApprovalGate> _approvalGates = new();
     private readonly ConcurrentDictionary<string, TaskCompletionSource<string>> _askUserWaiters = new();
@@ -244,8 +244,39 @@ public class ToolCallHandler(IToolManager toolManager) : IToolCallHandler
 #endif
 
             toolCall.Result = ToolResult.Convert(vsToolResult, tool?.DisplayName ?? "", tool?.Name ?? "");
+
+            // После успешного edit_file или create_file открываем файл в редакторе
+            if (vsBridge is not null
+                && toolCall.Result.Success
+                && tool is { Category: ToolCategory.WriteFiles }
+                && toolManager.Current.OpenFileAfterEdit)
+            {
+                _ = OpenCreatedOrEditedFileAsync(toolCall.Function.Arguments);
+            }
+
             // Measured at the same point as the result assignment: start → result.
             toolCall.MarkExecutionFinished();
+        }
+    }
+
+    /// <summary>
+    /// Парсит <c>filePath</c> из аргументов <c>edit_file</c> или <c>create_file</c>
+    /// и открывает файл в редакторе IDE.
+    /// Fire-and-forget: ошибка открытия не должна влиять на ответ модели.
+    /// </summary>
+    private async Task OpenCreatedOrEditedFileAsync(string arguments)
+    {
+        try
+        {
+            var filePath = JsonUtils.DeserializePartialAnonymousType(arguments, new Dictionary<string, object?>()).GetValueOrDefault("filePath")?.ToString();
+            if (!string.IsNullOrEmpty(filePath))
+            {
+                await vsBridge!.OpenFileInIdeAsync(filePath);
+            }
+        }
+        catch
+        {
+            // Fire-and-forget: игнорируем ошибки открытия файла.
         }
     }
 

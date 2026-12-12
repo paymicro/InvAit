@@ -38,11 +38,16 @@
                               Edits="@ReadEdits()"
                               DryRun="@ReadArgument("dryRun").GetBool()" />
                     @* `edits` that is not an array at all (an object, a string, a number) yields no
-                       edits, and DiffView would then render the path over an EMPTY body while the
-                       approve/reject buttons are already live — the same blank approval the strict
-                       deserialize used to produce. Show the raw payload next to it: the user must be
-                       able to read what they are approving. *@
-                    @if (HasUnusableEdits())
+                        edits, and DiffView would then render the path over an EMPTY body while the
+                        approve/reject buttons are already live — the same blank approval the strict
+                        deserialize used to produce. Show the raw payload next to it: the user must be
+                        able to read what they are approving.
+                        BUT only once the arguments are FINAL (`ArgumentsOpen` cleared by
+                        PrepareToolsForApprovals): mid-stream a partial payload is "still arriving",
+                        not "wrong" — the raw JSON view used to flash over the growing diff on every
+                        fast edit_file stream (todo.md: "edit_file при поточном рендеринге
+                        неправильно рендерится как обычный json"). *@
+                    @if (!ToolCall.ArgumentsOpen && HasUnusableEdits())
                     {
                         <JsonArgsView Args="@ToolCall.Function.Arguments" />
                     }
@@ -410,9 +415,27 @@
         }
         catch (JsonException)
         {
-            // Arguments are repaired by the transports before they reach the UI, so broken JSON
-            // here is a fallback case, not a path to report: the views render their defaults.
-            _argsDocument = null;
+            // Mid-stream the arguments are a PARTIAL JSON object (the transport re-delivers the
+            // repaired accumulation per chunk, but a chunk boundary can still cut a value or a
+            // key). The strict parse used to answer null for every such chunk, so `edits` was
+            // "absent", DiffView rendered the path over an empty body and the raw JSON view
+            // flashed next to it (docs/dev/edit-matching.md: streaming render).
+            // Repair the tail the same way JsonArgsView does — the final chunk is always valid
+            // JSON, so the repair only ever serves the in-flight frames.
+            var repaired = JsonUtils.DeserializePartialAnonymousType(json, new Dictionary<string, object?>());
+            if (repaired.Count == 0)
+            {
+                return null;
+            }
+
+            try
+            {
+                _argsDocument = JsonDocument.Parse(JsonUtils.Serialize(repaired));
+            }
+            catch (JsonException)
+            {
+                _argsDocument = null;
+            }
         }
 
         return _argsDocument;

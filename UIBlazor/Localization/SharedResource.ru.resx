@@ -384,6 +384,9 @@
   <data name="ToolRequestTimeoutSec" xml:space="preserve">
     <value>Тайм-аут выполнения тулза</value>
   </data>
+  <data name="OpenFileAfterEdit" xml:space="preserve">
+    <value>Открывать созданный или изменённый файл в редакторе</value>
+  </data>
   <data name="HttpTimeoutSec" xml:space="preserve">
     <value>Тайм-аут http запроса</value>
   </data>

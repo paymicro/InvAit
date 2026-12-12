@@ -14,8 +14,8 @@ using DiffPlex.DiffBuilder.Model;
 /// contract — "after a burst of pushes the final content shows up eventually" — because
 /// DiffView/DiffViewSection used to derive from ThrottledComponentBase (500ms window with a
 /// deferred trailing render, plus delayed DiffPlex parsing in DiffView). That design lost the
-/// final streamed content (todo.md: edit_file rendered only the file name on a fast stream),
-/// so the throttling was removed. The regression to guard now is the inverse one: content must
+/// final streamed content (docs/dev/edit-matching.md: streaming render — the throttling was removed).
+/// The regression to guard now is the inverse one: content must
 /// be visible immediately after the render, with no waiting.
 /// </remarks>
 public class DiffViewSectionRenderTests : BunitContext

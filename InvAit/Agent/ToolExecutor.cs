@@ -717,7 +717,6 @@ public class ToolExecutor
         try
         {
             await _fileUtils.SaveFileAsync(target.AbsolutePath, fileData.Lines, fileData.Encoding, fileData.Separator, fileData.HasFinalNewLine);
-            await OpenEditorAsync(target.AbsolutePath);
             await Logger.LogAsync($"{batch.TotalReplacements} changes successfully applied to {target.InputName}.");
         }
         catch (Exception e)
@@ -732,21 +731,6 @@ public class ToolExecutor
         var normalisedSeparator = fileData.HasMixedLineEndings ? fileData.Separator : null;
 
         return new VsResponse { Payload = batch.FormatReport(dryRun: false, normalisedSeparator) };
-    }
-
-    /// <summary>
-    /// Открываем файл в редакторе Visual Studio
-    /// </summary>
-    public async Task OpenEditorAsync(string filepath)
-    {
-        try
-        {
-            await VS.Documents.OpenAsync(filepath);
-        }
-        catch (Exception)
-        {
-            // иногда бывает - игнорим
-        }
     }
 
     private async Task<VsResponse> BuildSolutionAsync()
@@ -1119,21 +1103,19 @@ public class ToolExecutor
             var directory = Path.GetDirectoryName(absolutePath);
             if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
             {
-                Directory.CreateDirectory(directory);
+                return new VsResponse { Success = false, Payload = $"Error opening {relativePath}. Directory is not exists" };
             }
 
             if (!File.Exists(absolutePath))
             {
-                File.WriteAllText(absolutePath, "");
-                // Если создаем новый файл, логируем
-                await Logger.LogAsync($"Created new file: {relativePath}");
+                return new VsResponse { Success = false, Payload = $"Error opening {relativePath}. File is not exists" };
             }
 
             var doc = await VS.Documents.OpenAsync(absolutePath);
             if (doc == null)
             {
                 // fallback using DTE
-                var dte = (DTE2)Shell.Package.GetGlobalService(typeof(DTE));
+                var dte = (DTE2)Package.GetGlobalService(typeof(DTE));
                 dte.ItemOperations.OpenFile(absolutePath);
             }
 

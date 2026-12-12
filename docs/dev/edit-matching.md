@@ -437,3 +437,4 @@ the same file, and VS can later save its buffer over the edit. Save first.
 | TS split parity and non-string input | `VSCode/src/test/toolHandlers/fileOps.test.ts`, `splitEditText` |
 | The `replaceAll` / `dryRun` badges: per-edit count, `null` not counted, dry run only when asked | `UIBlazor.Tests/Components/ToolViews/DiffViewTests.cs`, region `Call-argument badges` |
 | The badges receive the call's arguments, including a tolerant `dryRun` (`"yes"`, `1`) that must not blank the block | `UIBlazor.Tests/Components/ToolViews/ToolCallBlockTests.cs`, `EditFileTool_*` |
+| Streaming render: partial JSON during streaming (`ArgumentsOpen`) is repaired tolerantly so `edits` render as diff instead of raw JSON; raw JSON fallback only after `ArgumentsOpen == false` | `UIBlazor.Tests/Components/ToolViews/ToolCallBlockTests.cs`, `EditFileTool_ArgumentsOpen_*` and `EditFileTool_ArgumentsClosed_*` |
