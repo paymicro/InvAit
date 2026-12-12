@@ -16,7 +16,7 @@ const MAX_LITERAL_LENGTH = 60;
  * The largest line number `startLine` / `lineCount` accept: a position in a file a person is looking
  * at, so a value past it is a hallucinated coordinate the tool could not serve.
  */
-const MAX_LINE_NUMBER = 10000;
+const MAX_LINE_NUMBER = 100000;
 
 /** The range of the C# `int` the hint ends up in. */
 const INT32_MIN = -2147483648;
@@ -139,14 +139,18 @@ export function readFiles(params: any, workspaceRoot: string): ToolResult {
     }
 
     // `null`, `-1` and `0` all mean "no range", decided ONCE so the dedup key and the arithmetic
-    // cannot disagree. Any other value is a REFUSAL, not a silent "no range": folding `1.5`, `"3"` or
-    // `3000000000` to -1 answered with the ENTIRE file. Refuse, never round.
+    // cannot disagree. A BLANK string is the same "no value" as null — weak models spell the
+    // absence with an empty string, and refusing that punished a synonym of a legal call (the C#
+    // host folds it the same way in `JsonShape.ReadLineNumber`). Any other value is a REFUSAL,
+    // not a silent "no range": folding `1.5`, `"3"` or `3000000000` to -1 answered with the
+    // ENTIRE file. Refuse, never round.
     const parseRange = (
         value: unknown,
         field: string,
         entryNo: string,
     ): { ok: true; value: number } | { ok: false; reason: string } => {
-        if (value === undefined || value === null) {
+        if (value === undefined || value === null
+            || (typeof value === 'string' && value.trim() === '')) {
             return { ok: true, value: -1 };
         }
         if (typeof value === 'number' && Number.isInteger(value)
@@ -362,8 +366,14 @@ export function editFiles(params: any, workspaceRoot: string): ToolResult {
                 };
             }
 
-            const hint = readProperty(edit, 'approximateLine');
+            let hint = readProperty(edit, 'approximateLine');
+            // A BLANK string is the same "no hint" as null — same fold as `parseRange` above and
+            // `JsonShape.ReadLineNumber` in the C# host: weak models spell the absence with an
+            // empty string, and refusing that punished a synonym of a legal call.
             // int32 only: the hint ends up in an `int`, so anything wider is a line it cannot hold.
+            if (typeof hint === 'string' && hint.trim() === '') {
+                hint = null;
+            }
             if (hint !== undefined && hint !== null && !isUsableHint(hint)) {
                 return {
                     success: false,

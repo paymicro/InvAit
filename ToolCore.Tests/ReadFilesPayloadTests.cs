@@ -106,7 +106,7 @@ public class ReadFilesPayloadTests
         Assert.False(Parse("[{\"path\":\"a.cs\"},{\"path\":\"b.cs\",\"startLine\":\"2\"}]", out _, out var refusal));
 
         Assert.Equal(
-            "Failed to read 'files': entry 2 of 2: 'startLine' must be a whole line number between 1 and 10000, " +
+            "Failed to read 'files': entry 2 of 2: 'startLine' must be a whole line number between 1 and 100000, " +
             "written as plain digits, or null for no range, received the string \"2\". Nothing was read.",
             refusal);
     }
@@ -115,9 +115,13 @@ public class ReadFilesPayloadTests
 
     [Theory]
     [InlineData("\"3\"", "the string \"3\"")]
-    [InlineData("\"\"", "the string \"\"")]
+    // `""` left this theory: a blank string is the same "no range" as null — see
+    // TryParse_BlankStringRange_IsNoRange.
     [InlineData("true", "the boolean true")]
     [InlineData("{}", "an object {}")]
+    // NOT `""` anymore: a blank string is the same "no range" as null (see
+    // TryParse_BlankStringRange_IsNoRange) — weak models spell the absence that way, and refusing
+    // it punished a synonym of a legal call.
     [InlineData("[]", "an array []")]
     [InlineData("1.5", "the number 1.5")]
     [InlineData("118.0", "the number 118.0")]
@@ -127,7 +131,7 @@ public class ReadFilesPayloadTests
     [InlineData("1e-29", "the number 1e-29")]       // `TryGetDecimal` rounds this to 0
     [InlineData("1e400", "the number 1e400")]       // integral, but not a plain integer
     [InlineData("0.99999999999999999999999999999", "the number 0.99999999999999999999999999999")]
-    [InlineData("10001", "the number 10001")]      // the bound
+    [InlineData("100001", "the number 100001")]    // past the bound (100000)
     [InlineData("3000000000", "the number 3000000000")]
     [InlineData("-3000000000", "the number -3000000000")]
     public void TryParse_RangeThatIsNotAPlainLineNumber_IsRefused(string literal, string described)
@@ -147,7 +151,7 @@ public class ReadFilesPayloadTests
 
         Assert.Empty(files);
         Assert.Equal(
-            "Failed to read 'files': entry 1 of 1: 'startLine' must be a whole line number between 1 and 10000, " +
+            "Failed to read 'files': entry 1 of 1: 'startLine' must be a whole line number between 1 and 100000, " +
             $"written as plain digits, or null for no range, received {described}. {RefusedNothingRead}",
             refusal);
     }
@@ -155,10 +159,10 @@ public class ReadFilesPayloadTests
     [Fact]
     public void TryParse_TheBoundItself_IsAccepted()
     {
-        Assert.True(Parse("[{\"path\":\"a.cs\",\"startLine\":10000}]", out var files, out var refusal), refusal);
+        Assert.True(Parse("[{\"path\":\"a.cs\",\"startLine\":100000}]", out var files, out var refusal), refusal);
 
         Assert.Null(refusal);
-        Assert.Equal(10000, Assert.Single(files).StartLine);
+        Assert.Equal(100000, Assert.Single(files).StartLine);
     }
 
     [Theory]
@@ -173,6 +177,38 @@ public class ReadFilesPayloadTests
 
         Assert.Null(refusal);
         Assert.Equal(expected, Assert.Single(files).StartLine);
+    }
+
+    /// <summary>
+    /// A BLANK string is the same "no range" as null: weak models spell the absence with an empty
+    /// string, and refusing that punished a synonym of a legal call — the read the model wanted
+    /// (the whole file) was correct, only the spelling was off. Whitespace-only counts too. A
+    /// NON-blank string ("3") stays a refusal, so this is a fold of the absence, not of numbers.
+    /// </summary>
+    [Theory]
+    [InlineData("", "startLine")]
+    [InlineData("", "lineCount")]
+    [InlineData(" ", "startLine")]
+    [InlineData(" ", "lineCount")]
+    public void TryParse_BlankStringRange_IsNoRange(string literal, string field)
+    {
+        Assert.True(
+            Parse($"[{{\"path\":\"a.cs\",\"{field}\":\"{literal}\"}}]", out var files, out var refusal),
+            refusal);
+
+        Assert.Null(refusal);
+        var entry = Assert.Single(files);
+        Assert.Equal(-1, entry.StartLine);
+        Assert.Equal(-1, entry.LineCount);
+    }
+
+    [Fact]
+    public void TryParse_NonBlankStringRange_IsStillRefused()
+    {
+        Assert.False(Parse("[{\"path\":\"a.cs\",\"startLine\":\"3\"}]", out _, out var refusal));
+
+        Assert.NotNull(refusal);
+        Assert.Contains("received the string \"3\"", refusal, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -285,7 +321,8 @@ public class ReadFilesPayloadTests
     }
 
     [Theory]
-    [InlineData("[{\"path\":\"a.cs\",\"startLine\":\"\"}]")]
+    // `startLine:""` left this theory: a blank string is the same "no range" as null — see
+    // TryParse_BlankStringRange_IsNoRange.
     [InlineData("[{\"path\":\"a.cs\",\"lineCount\":1.5}]")]
     [InlineData("[\"a.cs\"]")]
     [InlineData("{}")]

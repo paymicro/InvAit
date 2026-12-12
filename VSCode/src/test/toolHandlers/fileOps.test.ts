@@ -389,7 +389,7 @@ describe('fileOps', () => {
                 ['1.5', 'the number 1.5'],
                 ['"3"', 'the string "3"'],
                 ['3000000000', 'the number 3000000000'],
-                ['10001', 'the number 10001'],
+                ['100001', 'the number 100001'],
             ];
             for (const [spelling, described] of cases) {
                 const payload = `{"files":[{"path":"a.txt","startLine":${spelling}}]}`;
@@ -397,13 +397,13 @@ describe('fileOps', () => {
 
                 expect(result.success, `startLine=${spelling}`).to.be.false;
                 expect(result.error).to.equal(
-                    `Failed to read 'files': entry 1 of 1: 'startLine' must be a whole line number between 1 and 10000, written as plain digits, ` +
+                    `Failed to read 'files': entry 1 of 1: 'startLine' must be a whole line number between 1 and 100000, written as plain digits, ` +
                     `or null for no range, received ${described}. Nothing was read.`);
             }
 
             // The bound itself is legal: the message names a real limit, not one off by one.
             const atBound = toolHandlers.dispatchTool(
-                'read_files', '{"files":[{"path":"a.txt","startLine":10000}]}', WORKSPACE);
+                'read_files', '{"files":[{"path":"a.txt","startLine":100000}]}', WORKSPACE);
             expect(atBound.success).to.be.true;
 
             // `1e400` parses to Infinity, which must not be echoed as `the number null`.
@@ -444,6 +444,24 @@ describe('fileOps', () => {
             expect(result.error).to.include('\u2026"');
         });
 
+
+        it('should treat a BLANK string range as no range, like the VS host', () => {
+            // Weak models spell the absence with an empty string instead of null; refusing that
+            // punished a synonym of a legal call. `JsonShape.ReadLineNumber` folds it the same way.
+            // A NON-blank string ("3") stays a refusal — see the theory above.
+            (fsStub.existsSync as sinon.SinonStub).returns(true);
+            (fsStub.readFileSync as sinon.SinonStub).returns('a\nb\nc');
+
+            for (const spelling of ['', '   ']) {
+                const payload = `{"files":[{"path":"a.txt","startLine":"${spelling}","lineCount":"${spelling}"}]}`;
+                const result = toolHandlers.dispatchTool('read_files', payload, WORKSPACE);
+
+                expect(result.success, `startLine="${spelling}"`).to.be.true;
+                const parsed = JSON.parse(result.payload!);
+                expect(parsed[0].lines).to.deep.equal(['a', 'b', 'c']);
+                expect(parsed[0].startLine).to.be.undefined;
+            }
+        });
 
         it('should still accept an integral range spelled with a fraction or exponent', () => {
             // DELIBERATE DIVERGENCE: after `JSON.parse`, `2.0` IS `2` and `1e2` IS `100`, so this host
@@ -629,6 +647,26 @@ describe('fileOps', () => {
             expect(result.payload).to.include('1/1');
             const written = writtenText();
             expect(written).to.equal('new line\nsecond line');
+        });
+
+        it('should treat a BLANK string approximateLine as no hint, like the VS host', () => {
+            // Weak models spell the absence with an empty string instead of null; refusing that
+            // punished a synonym of a legal call. `JsonShape.ReadLineNumber` folds it the same way.
+            // A NON-blank string ("12") stays a refusal.
+            (fsStub.existsSync as sinon.SinonStub).returns(true);
+            (fsStub.readFileSync as sinon.SinonStub).returns('old line\nsecond line');
+            (fsStub.writeFileSync as sinon.SinonStub).returns(undefined);
+
+            for (const spelling of ['', '   ']) {
+                const payload = JSON.stringify({
+                    filePath: 'test.ts',
+                    edits: [{ oldStr: 'old line', newStr: 'new line', approximateLine: spelling }]
+                });
+                const result = toolHandlers.dispatchTool('edit_file', payload, WORKSPACE);
+
+                expect(result.success, `approximateLine="${spelling}"`).to.be.true;
+                expect(writtenText()).to.equal('new line\nsecond line');
+            }
         });
 
         it('should apply multi-line replacement', () => {
@@ -1527,9 +1565,10 @@ describe('fileOps argument tolerance', () => {
     });
 
     it('should refuse a non-numeric approximateLine instead of rounding it', () => {
-        // `""` for a line hint used to die in the C# host's deserialiser. A fractional hint is NOT
-        // rounded here either: rounding edits a neighbour line.
-        for (const [raw, described] of [['""', 'the string ""'], ['1.5', 'the number 1.5']]) {
+        // A fractional hint is NOT rounded here: rounding edits a neighbour line. `""` left this
+        // theory — a blank string is the same "no hint" as null (see the fold test above), so it
+        // is no longer a refusal.
+        for (const [raw, described] of [['1.5', 'the number 1.5']]) {
             resetStubs();
             (fsStub.existsSync as sinon.SinonStub).returns(true);
             (fsStub.readFileSync as sinon.SinonStub).returns('line A');

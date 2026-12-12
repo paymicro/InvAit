@@ -33,7 +33,7 @@ public static class ReadFilesPayload
     /// at, not arbitrary integers: past this is a hallucinated coordinate, and <c>read_files</c> could
     /// not serve it anyway. Shared with the VS Code host (<c>MAX_LINE_NUMBER</c> in <c>fileOps.ts</c>).
     /// </summary>
-    public const int MaxLineNumber = 10_000;
+    public const int MaxLineNumber = 100_000;
 
     /// <summary>Reads <c>files</c> into the list of reads to serve.</summary>
     /// <param name="value">The raw payload value (<see cref="JsonElement"/> for a real call).</param>

@@ -273,7 +273,8 @@ The rules that replaced it:
 | `edits` is an object, string or number | `'edits' must be a JSON array of edit objects, received the string "line A". Nothing was changed.` |
 | an element is a string or a number | `edit 2 of 3: must be a JSON object with 'oldStr' and 'newStr', received the number 7. Nothing was changed.` |
 | `oldStr` / `newStr` is not a string | `edit 1 of 2 (line 118): 'newStr' must be a string, received the number 42. Nothing was changed.` |
-| `approximateLine` is not an integer or null | `edit 1 of 1: 'approximateLine' must be an integer or null, received the string "". Nothing was changed.` |
+| `approximateLine` is not an integer or null | `edit 1 of 1: 'approximateLine' must be an integer or null, received the string "12". Nothing was changed.` |
+| `approximateLine` is a BLANK string (`""`, `"   "`) | NOT a refusal: the same "no hint" as null, in BOTH hosts (`JsonShape.ReadLineNumber` / `fileOps.ts`). Weak models spell the absence with an empty string, and refusing that punished a synonym of a legal call. A NON-blank string stays refused. The same fold applies to `read_files` `startLine`/`lineCount`. |
 | `replaceAll` is not true/false/null | `edit 1 of 1: 'replaceAll' must be true, false or null, received the string "". Nothing was changed.` |
 
 Invariants behind that table:
@@ -336,7 +337,7 @@ and a `$[0]` index instead; both tools now say which entry, which field and whic
 | an element is `null`, a string or a number | `Failed to read 'files': entry 2 of 3 must be a JSON object with a 'path', received null. Nothing was read.` |
 | `path` missing, `null`, blank or not a string | `Failed to read 'files': entry 1 of 2 has no 'path'. Each entry needs a 'path' string. Nothing was read.` |
 | `startLine` / `lineCount` is not a whole number or null | `Failed to read 'files': entry 1 of 2: 'startLine' must be an integer or null, received the string "3". Nothing was read.` |
-| the same, past `MaxLineNumber` | `Failed to read 'files': entry 1 of 2: 'lineCount' must be a whole line number between 1 and 10000, written as plain digits, or null for no range, received the number 3000000000. Nothing was read.` |
+| the same, past `MaxLineNumber` | `Failed to read 'files': entry 1 of 2: 'lineCount' must be a whole line number between 1 and 100000, written as plain digits, or null for no range, received the number 3000000000. Nothing was read.` |
 
 Invariants, and the failure each one prevents:
 

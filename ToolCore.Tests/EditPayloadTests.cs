@@ -87,6 +87,31 @@ public class EditPayloadTests
         Assert.Null(Assert.Single(edits).ApproximateLine);
     }
 
+    /// <summary>
+    /// A BLANK string is the same "no hint" as null — same fold as `read_files` in
+    /// `ReadFilesPayload`: weak models spell the absence with an empty string, and refusing that
+    /// punished a synonym of a legal call. A NON-blank string ("12") stays a refusal.
+    /// </summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    public void TryParse_BlankStringHint_IsNoHint(string literal)
+    {
+        Assert.True(
+            Parse($"[{{\"oldStr\":\"a\",\"newStr\":\"b\",\"approximateLine\":\"{literal}\"}}]", out var edits, out var refusal),
+            refusal);
+
+        Assert.Null(Assert.Single(edits).ApproximateLine);
+    }
+
+    [Fact]
+    public void TryParse_NonBlankStringHint_IsStillRefused()
+    {
+        Assert.False(Parse("""[{"oldStr":"a","newStr":"b","approximateLine":"12"}]""", out _, out var refusal));
+
+        Assert.StartsWith("edit 1 of 1: 'approximateLine' must be a whole line number written as plain digits, or null", refusal);
+    }
+
     [Theory]
     [InlineData("""[{"oldStr":"a","newStr":"b","approximateLine":1e400}]""")]
     [InlineData("""[{"oldStr":"a","newStr":"b","approximateLine":2147483648}]""")]
@@ -131,7 +156,8 @@ public class EditPayloadTests
     }
 
     [Theory]
-    [InlineData("\"\"", "'approximateLine' must be a whole line number written as plain digits, or null, received the string \"\". Nothing was changed.")]
+    // `""` left this theory: a blank string is the same "no hint" as null — see
+    // TryParse_BlankStringHint_IsNoHint.
     [InlineData("\"118\"", "'approximateLine' must be a whole line number written as plain digits, or null, received the string \"118\". Nothing was changed.")]
     [InlineData("1.5", "'approximateLine' must be a whole line number written as plain digits, or null, received the number 1.5. Nothing was changed.")]
     [InlineData("118.0", "'approximateLine' must be a whole line number written as plain digits, or null, received the number 118.0. Nothing was changed.")]
@@ -247,7 +273,8 @@ public class EditPayloadTests
 
     [Theory]
     [InlineData("""[{"replaceAll":""}]""")]
-    [InlineData("""[{"approximateLine":""}]""")]
+    // `approximateLine:""` left this theory: a blank string is the same "no hint" as null — see
+    // TryParse_BlankStringHint_IsNoHint.
     [InlineData("""[{"oldStr":42,"newStr":"b"}]""")]
     [InlineData("""["not an object"]""")]
     [InlineData("""{"oldStr":"a"}""")]

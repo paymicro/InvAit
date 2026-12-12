@@ -92,7 +92,14 @@ internal static class JsonShape
         value = null;
         raw = default;
 
-        if (!TryGetProperty(item, field, out var part) || part.ValueKind == JsonValueKind.Null)
+        // A BLANK string is the same "no value" as null: weak models spell the absence with an
+        // empty string, and refusing that punished a synonym of a legal call — the read the model
+        // wanted (the whole file) was correct, only the spelling was off. Whitespace-only counts
+        // too: it is the same intent with padding. Anything else that is not a plain integer stays
+        // a refusal, so `"3"` and `"1.5"` do not silently become ranges.
+        if (!TryGetProperty(item, field, out var part)
+            || part.ValueKind == JsonValueKind.Null
+            || (part.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(part.GetString())))
         {
             return LineNumberRead.Absent;
         }
