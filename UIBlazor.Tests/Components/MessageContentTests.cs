@@ -123,6 +123,55 @@ public class MessageContentTests : BunitContext
         Assert.Empty(cut.FindAll(".toolcall-block-stub"));
     }
 
+    [Fact]
+    public void Render_UserMessageWithImages_ShowsThumbnails()
+    {
+        // Arrange
+        var message = CreateUserMessage("hello");
+        message.Images =
+        [
+            new ChatImage("image/png",
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+                "shot.png")
+        ];
+
+        // Act
+        var cut = Render<MessageContent>(parameters => parameters
+            .Add(p => p.Message, message));
+
+        // Assert - миниатюра под текстом: img с классом и data-URL источником
+        var img = cut.Find(".chat-user-image");
+        Assert.NotNull(img);
+        Assert.StartsWith("data:image/png;base64,", img.GetAttribute("src"));
+        Assert.Equal("shot.png", img.GetAttribute("alt"));
+        Assert.Single(cut.FindAll(".chat-user-images"));
+    }
+
+    /// <summary>
+    /// Старые сессии приходят с Images == null или пустым списком — пузырь не должен
+    /// получать пустой контейнер под миниатюры.
+    /// </summary>
+    [Fact]
+    public void Render_UserMessageWithoutImages_NoThumbnails()
+    {
+        // Arrange - null (старая сессия) и пустой список
+        var nullImages = CreateUserMessage("hello");
+        var emptyImages = CreateUserMessage("hello");
+        emptyImages.Images = [];
+
+        // Act
+        var cutNull = Render<MessageContent>(parameters => parameters
+            .Add(p => p.Message, nullImages));
+        var cutEmpty = Render<MessageContent>(parameters => parameters
+            .Add(p => p.Message, emptyImages));
+
+        // Assert
+        Assert.Empty(cutNull.FindAll(".chat-user-image"));
+        Assert.Empty(cutNull.FindAll(".chat-user-images"));
+        Assert.Empty(cutEmpty.FindAll(".chat-user-image"));
+        Assert.Empty(cutEmpty.FindAll(".chat-user-images"));
+    }
+
     #endregion
 
     #region Reasoning Tests

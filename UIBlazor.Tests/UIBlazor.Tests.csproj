@@ -15,7 +15,7 @@
     <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="11.0.1" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageReference Include="Moq" Version="4.21.0" />
-    <PackageReference Include="WireMock.Net" Version="2.36.0" />
+    <PackageReference Include="WireMock.Net" Version="2.37.0" />
     <PackageReference Include="xunit.v3.mtp-v2" Version="4.0.4" />
     <PackageReference Include="xunit.v3.runner.console" Version="4.0.4">
       <PrivateAssets>all</PrivateAssets>

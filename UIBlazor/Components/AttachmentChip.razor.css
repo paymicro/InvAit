@@ -1,0 +1,80 @@
+.input-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 8px;
+    margin: 2px 4px 2px 0;
+    border-radius: 0.3em;
+    background: var(--rz-primary);
+    color: var(--rz-on-primary);
+    font-size: 0.9em;
+    user-select: none;
+    vertical-align: middle;
+}
+
+.input-chip .chip-icon {
+    font-size: 14px;
+    line-height: 1;
+}
+
+.input-chip .chip-name {
+    font-weight: 500;
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.input-chip .chip-remove {
+    background: none;
+    border: none;
+    color: inherit;
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 2px;
+    margin: 0;
+    opacity: 0.7;
+    transition: opacity 0.2s;
+}
+
+.input-chip .chip-remove:hover {
+    opacity: 1;
+}
+
+/* Картинка: превью без имени, до 200x200, кнопка удаления поверх правого верхнего угла */
+.input-chip.image-chip {
+    position: relative;
+    padding: 0;
+    gap: 0;
+    background: transparent;
+}
+
+.input-chip.image-chip img {
+    display: block;
+    max-width: 200px;
+    max-height: 200px;
+    border-radius: 8px;
+    border: 1px solid var(--rz-base-400);
+    object-fit: contain;
+}
+
+.input-chip.image-chip .chip-remove {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    z-index: 1;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.6);
+    color: #fff;
+    font-size: 14px;
+    opacity: 0.85;
+}
+
+.input-chip.image-chip .chip-remove:hover {
+    opacity: 1;
+    background: rgba(0, 0, 0, 0.8);
+}

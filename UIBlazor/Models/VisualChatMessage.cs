@@ -101,6 +101,13 @@ public class VisualChatMessage
     public List<ToolCall>? ToolCalls { get; set; }
 
     /// <summary>
+    /// Изображения, приложенные к сообщению пользователя. Сериализуются с сессией;
+    /// переносятся в wire-историю (кроме запроса компрессии) и рендерятся в пузыре.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<ChatImage>? Images { get; set; }
+
+    /// <summary>
     /// Whether the message block is expanded or collapsed.
     /// </summary>
     [JsonIgnore]
@@ -191,11 +198,16 @@ public class VisualChatMessage
 
     /// <summary>
     /// Creates a user message (chat input, sub-agent task, restored after compression).
+    /// Опциональные изображения прикладываются к сообщению (вставка из буфера обмена).
+    /// Пустой список нормализуется в null: поле ввода всегда отдаёт List (не null), и без
+    /// этой нормализации каждое текстовое сообщение писало бы "Images":[] в localStorage
+    /// (WhenWritingNull не срабатывает на пустой список) и несло бы пустой список в wire.
     /// </summary>
-    public static VisualChatMessage CreateUser(string content, bool isExpanded = true) => new()
+    public static VisualChatMessage CreateUser(string content, bool isExpanded = true, IReadOnlyList<ChatImage>? images = null) => new()
     {
         Role = ChatMessageRole.User,
         IsExpanded = isExpanded,
-        Content = content
+        Content = content,
+        Images = images is { Count: > 0 } ? images.ToList() : null
     };
 }

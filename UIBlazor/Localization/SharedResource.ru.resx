@@ -540,8 +540,8 @@
   <data name="MaxIterationsPerSubAgent" xml:space="preserve">
     <value>Максимум итераций для субагента</value>
   </data>
-  <data name="MaxExecutionTimePerSubAgent" xml:space="preserve">
-    <value>Максимум времени для субагента</value>
+  <data name="SubAgentExecutionTime" xml:space="preserve">
+    <value>Время выполнения для субагента</value>
   </data>
   <data name="SubAgentAllTools" xml:space="preserve">
     <value>Все инструменты</value>
@@ -752,5 +752,17 @@
   </data>
   <data name="EditDryRunTooltip" xml:space="preserve">
     <value>Ничего не записано: правки только смоделированы.</value>
+  </data>
+  <data name="ImageTooLarge" xml:space="preserve">
+    <value>Изображение слишком большое (максимум {0} МБ)</value>
+  </data>
+  <data name="ImageUnsupportedFormat" xml:space="preserve">
+    <value>Неподдерживаемый формат изображения. Поддерживаются: PNG, JPEG, GIF, WebP</value>
+  </data>
+  <data name="TooManyImages" xml:space="preserve">
+    <value>Слишком много изображений в одном сообщении (максимум {0})</value>
+  </data>
+  <data name="ImagesTotalTooLarge" xml:space="preserve">
+    <value>Суммарный размер приложенных изображений слишком большой (максимум {0} МБ на сообщение)</value>
   </data>
 </root>

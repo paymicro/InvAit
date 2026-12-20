@@ -342,7 +342,8 @@ internal sealed class AfResponsesClient(ConnectionProfile profile, HttpClient ht
     }
 
     /// <summary>
-    /// ChatMessage → input-массив Responses API. system/user → {role, content: текст};
+    /// ChatMessage → input-массив Responses API. system/user → {role, content: текст}, с картинками
+    /// (DataContent) — {role, content: [input_text, input_image]} (image_url — плоская строка);
     /// assistant: TextContent → {role:assistant, content:[{type:output_text}]}, а каждый
     /// FunctionCallContent — ОТДЕЛЬНЫЙ элемент {type:function_call, call_id, name, arguments};
     /// role tool + FunctionResultContent → {type:function_call_output, call_id, output}.
@@ -423,8 +424,33 @@ internal sealed class AfResponsesClient(ConnectionProfile profile, HttpClient ht
                 continue;
             }
 
-            // system/user: plain-текст (склейка TextContent.Text)
+            // system/user: plain-текст (склейка TextContent.Text). С картинками (DataContent —
+            // реально только user) content становится массивом частей Responses API:
+            // input_text (только при непустом тексте) + input_image, где image_url — ПЛОСКАЯ
+            // строка data-URL, НЕ вложенный объект (отличие от image_url Chat Completions).
             var text = string.Concat(message.Contents.OfType<TextContent>().Select(c => c.Text));
+            if (message.Contents.OfType<DataContent>().Any())
+            {
+                var parts = new List<object>();
+                if (text.Length > 0)
+                {
+                    parts.Add(new { type = "input_text", text });
+                }
+
+                foreach (var dataContent in message.Contents.OfType<DataContent>())
+                {
+                    parts.Add(new
+                    {
+                        type = "input_image",
+                        // Span-перегрузка: без копии 2 МБ на картинку на каждом запросе
+                        image_url = $"data:{dataContent.MediaType};base64,{Convert.ToBase64String(dataContent.Data.Span)}"
+                    });
+                }
+
+                result.Add(new Dictionary<string, object> { ["role"] = role, ["content"] = parts });
+                continue;
+            }
+
             result.Add(new Dictionary<string, object> { ["role"] = role, ["content"] = text });
         }
 

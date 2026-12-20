@@ -925,6 +925,33 @@ namespace UIBlazor.Localization {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Attached images are too large in total (max {0} MB per message).
+        /// </summary>
+        public static string ImagesTotalTooLarge {
+            get {
+                return ResourceManager.GetString("ImagesTotalTooLarge", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Image is too large (max {0} MB).
+        /// </summary>
+        public static string ImageTooLarge {
+            get {
+                return ResourceManager.GetString("ImageTooLarge", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Unsupported image format. Supported: PNG, JPEG, GIF, WebP.
+        /// </summary>
+        public static string ImageUnsupportedFormat {
+            get {
+                return ResourceManager.GetString("ImageUnsupportedFormat", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to incl. reasoning.
         /// </summary>
         public static string IncludingReasoning {
@@ -975,15 +1002,6 @@ namespace UIBlazor.Localization {
         public static string Loading {
             get {
                 return ResourceManager.GetString("Loading", resourceCulture);
-            }
-        }
-        
-        /// <summary>
-        ///   Looks up a localized string similar to Max execution time per sub-agent.
-        /// </summary>
-        public static string MaxExecutionTimePerSubAgent {
-            get {
-                return ResourceManager.GetString("MaxExecutionTimePerSubAgent", resourceCulture);
             }
         }
         
@@ -1087,7 +1105,7 @@ namespace UIBlazor.Localization {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to Open the edited file in the editor.
+        ///   Looks up a localized string similar to Open the created or edited file in the editor.
         /// </summary>
         public static string OpenFileAfterEdit {
             get {
@@ -1519,6 +1537,15 @@ namespace UIBlazor.Localization {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Sub-agent execution time.
+        /// </summary>
+        public static string SubAgentExecutionTime {
+            get {
+                return ResourceManager.GetString("SubAgentExecutionTime", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to Failed.
         /// </summary>
         public static string SubAgentFailed {
@@ -1929,6 +1956,15 @@ namespace UIBlazor.Localization {
         public static string ToolSwitchMode {
             get {
                 return ResourceManager.GetString("ToolSwitchMode", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Too many images in one message (max {0}).
+        /// </summary>
+        public static string TooManyImages {
+            get {
+                return ResourceManager.GetString("TooManyImages", resourceCulture);
             }
         }
         

@@ -2,13 +2,17 @@
 @implements IDisposable
 
 <div class="chat-input-wrapper">
-    @* Контейнер для чипов (над полем ввода) *@
-    @if (_tokens.OfType<FileToken>().Any())
+    @* Контейнер для чипов-вложений (над полем ввода): картинки, затем файлы *@
+    @if (_tokens.Any())
     {
         <div class="chips-list">
+            @foreach (var token in _tokens.OfType<ImageToken>())
+            {
+                <AttachmentChip Token="token" OnRemoveClick="RemoveTokenAsync" />
+            }
             @foreach (var token in _tokens.OfType<FileToken>())
             {
-                <FileChip Token="token"
+                <AttachmentChip Token="token"
                             Icon="@GetFileIcon(token.FileName)"
                             OnRemoveClick="RemoveTokenAsync" />
             }
@@ -18,6 +22,7 @@
         @* Поле ввода *@
         <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Start">
             <textarea @ref="_textareaRef"
+            id="@_textareaId"
             rows="1"
             class="text-input"
             placeholder="@ModePlaceholder"
@@ -147,7 +152,7 @@
 </div>
 
 @code {
-    [Parameter] public EventCallback<string> SendMessage { get; set; }
+    [Parameter] public EventCallback<OutgoingMessage> SendMessage { get; set; }
     [Parameter] public EventCallback<string> Cancel { get; set; }
     [Parameter] public EventCallback<string> CommandTriggered { get; set; }
     [Parameter] public bool IsLoading { get; set; }
@@ -166,11 +171,35 @@
     [Inject] private ICommonSettingsProvider CommonSettingsProvider { get; set; } = null!;
     [Inject] private IProfileManager ProfileManager { get; set; } = null!;
     [Inject] private ISkillService SkillService { get; set; } = null!;
+    [Inject] private NotificationService NotificationService { get; set; } = null!;
+    [Inject] private UiErrorLogger UiErrorLogger { get; set; } = null!;
 
     /// <summary>
     /// Префикс команды вызова скилла: "skill:{name}"
     /// </summary>
     public const string SkillCommandPrefix = "skill:";
+
+    /// <summary>Максимальный размер одной картинки (base64-декодированные байты).</summary>
+    public const int MaxImageBytes = 2 * 1024 * 1024;
+
+    /// <summary>
+    /// Суммарный бюджет картинок одного сообщения (декодированные байты). Квота localStorage —
+    /// ~5 МБ на origin, а сессия пишется одним ключом: 4 картинки по 2 МБ дали бы ~11 МБ base64
+    /// и гарантированно не влезли бы, а переполнение сносит чужие сессии.
+    /// </summary>
+    public const int MaxTotalImageBytesPerMessage = 2 * 1024 * 1024;
+
+    /// <summary>Максимум картинок в одном сообщении.</summary>
+    public const int MaxImagesPerMessage = 4;
+
+    /// <summary>MIME-типы картинок, принимаемых из буфера обмена.</summary>
+    private static readonly HashSet<string> SupportedImageMimeTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "image/png",
+        "image/jpeg",
+        "image/gif",
+        "image/webp"
+    };
 
     public sealed record CommandSuggestion(string Name, string Description, string Icon, bool IsSkill = false);
 
@@ -180,6 +209,8 @@
     };
 
     private ElementReference _textareaRef;
+    private readonly string _textareaId = $"chat-input-{Guid.NewGuid():N}";
+    private DotNetObjectReference<AiChatInput>? _dotNetRef;
     private readonly List<InputToken> _tokens = [];
     private string _currentInput = string.Empty;
     private List<string> _filteredFiles = [];
@@ -307,7 +338,7 @@
         await FocusInputAsync();
     }
 
-    private async Task RemoveTokenAsync(FileToken token)
+    private async Task RemoveTokenAsync(InputToken token)
     {
         _tokens.Remove(token);
         await FocusInputAsync();
@@ -449,13 +480,18 @@
 
         var message = messageBuilder.ToString();
 
+        // Картинки собираем ДО очистки _tokens — после неё токены уже пусты.
+        var images = _tokens.OfType<ImageToken>()
+            .Select(t => new ChatImage(t.MimeType, t.Base64, t.FileName))
+            .ToList();
+
         // Очищаем состояние
         _currentInput = string.Empty;
         _tokens.Clear();
         _filteredFiles.Clear();
         _filteredSuggestions.Clear();
 
-        await SendMessage.InvokeAsync(message);
+        await SendMessage.InvokeAsync(new OutgoingMessage(message, images));
     }
 
     /// <summary>
@@ -483,6 +519,70 @@
         };
     }
 
+    /// <summary>
+    /// Картинка из буфера обмена (JS: initImagePaste → FileReader → data-URL).
+    /// Отклоняет слишком большие, неподдерживаемые и превышающие лимит количества.
+    /// </summary>
+    [JSInvokable]
+    public Task AddImageFromDataUrl(string dataUrl, string? fileName)
+    {
+        const string prefix = "data:";
+        const string marker = ";base64,";
+
+        var markerIndex = dataUrl.IndexOf(marker, StringComparison.Ordinal);
+        if (markerIndex <= prefix.Length || !dataUrl.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            NotifyImageError(SharedResource.ImageUnsupportedFormat);
+            return Task.CompletedTask;
+        }
+
+        var mime = dataUrl[prefix.Length..markerIndex];
+        var payload = dataUrl[(markerIndex + marker.Length)..];
+
+        if (!SupportedImageMimeTypes.Contains(mime))
+        {
+            NotifyImageError(SharedResource.ImageUnsupportedFormat);
+            return Task.CompletedTask;
+        }
+
+        // Размер оцениваем по длине base64 (3 байта на 4 символа) — без аллокации 2 МБ.
+        if (payload.Length * 3 / 4 > MaxImageBytes)
+        {
+            NotifyImageError(string.Format(SharedResource.ImageTooLarge, MaxImageBytes / (1024 * 1024)));
+            return Task.CompletedTask;
+        }
+
+        if (_tokens.OfType<ImageToken>().Count() >= MaxImagesPerMessage)
+        {
+            NotifyImageError(string.Format(SharedResource.TooManyImages, MaxImagesPerMessage));
+            return Task.CompletedTask;
+        }
+
+        // Суммарный бюджет: поштучный лимит его не заменяет — 4 картинки по 2 МБ
+        // не влезут в квоту localStorage (сессия пишется одним ключом).
+        var totalBytes = _tokens.OfType<ImageToken>().Sum(t => t.Base64.Length * 3 / 4) + payload.Length * 3 / 4;
+        if (totalBytes > MaxTotalImageBytesPerMessage)
+        {
+            NotifyImageError(string.Format(SharedResource.ImagesTotalTooLarge, MaxTotalImageBytesPerMessage / (1024 * 1024)));
+            return Task.CompletedTask;
+        }
+
+        _tokens.Add(new ImageToken
+        {
+            FileName = fileName ?? string.Empty,
+            MimeType = mime,
+            Base64 = payload
+        });
+
+        return InvokeAsync(StateHasChanged);
+    }
+
+    /// <summary>Логирует и показывает error-notification про отклонённую картинку.</summary>
+    private void NotifyImageError(string message)
+    {
+        NotificationService.NotifyError(UiErrorLogger, message, source: "AiChatInput");
+    }
+
     protected override async Task OnInitializedAsync()
     {
         SyncLocalFlags();
@@ -499,6 +599,25 @@
         {
             // Скиллы недоступны — оставляем только встроенные команды
             _skills = [];
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        // Вставка картинок из буфера: JS-хук вешается на textarea по id.
+        _dotNetRef = DotNetObjectReference.Create(this);
+        try
+        {
+            await JsRuntime.InvokeVoidAsync("initImagePaste", _dotNetRef, _textareaId);
+        }
+        catch (Exception ex) when (ex is JSException or ObjectDisposedException or InvalidOperationException)
+        {
+            // Косметика: без paste-хука ввод текста продолжает работать.
         }
     }
 
@@ -544,6 +663,21 @@
 
     public void Dispose()
     {
+        try
+        {
+            // Fire-and-forget: рантайм может быть уже разрушен перезагрузкой WebView —
+            // продолжение наблюдает сбой, и он не становится unobserved task exception.
+            JsRuntime.InvokeVoidAsync("disposeImagePaste", _textareaId)
+                .AsTask()
+                .ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+        }
+        catch (Exception ex) when (ex is JSException or ObjectDisposedException or InvalidOperationException)
+        {
+            // Косметика: слушатель умирает вместе со страницей.
+        }
+
+        _dotNetRef?.Dispose();
+
         ChatService.SessionChanged -= HandlePropertyChanged;
         ProfileManager.PropertyChanged -= HandlePropertyChanged;
     }

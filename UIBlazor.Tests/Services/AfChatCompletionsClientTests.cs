@@ -588,4 +588,71 @@ public class AfChatCompletionsClientTests
         Assert.Equal("Read a file from disk", function.GetProperty("description").GetString());
         Assert.Equal("filePath", function.GetProperty("parameters").GetProperty("properties").EnumerateObject().Single().Name);
     }
+
+    // ------------------------------------------------------------------
+    // (k) user message with an image: content becomes an ARRAY of parts
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// A user ChatMessage carrying TextContent + DataContent must serialize <c>content</c> as a
+    /// JSON ARRAY of parts (text part first, then image_url with a data-URL) — the shape the
+    /// Chat Completions API expects for multimodal input.
+    /// </summary>
+    [Fact(Timeout = 20000)]
+    public async Task Payload_UserMessageWithImage_SerializesContentAsPartsArray()
+    {
+        using var server = StartSseServer("data: [DONE]\n\n");
+        using var client = CreateClient(server);
+
+        // 1x1 transparent PNG — a valid, canonical base64 image.
+        const string pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+        var message = new ChatMessage(ChatRole.User, [new TextContent("what is on it?"), new DataContent(Convert.FromBase64String(pngBase64), "image/png")]);
+
+        await foreach (var _ in client.GetStreamingResponseAsync([message], cancellationToken: TestContext.Current.CancellationToken))
+        {
+        }
+
+        using var body = JsonDocument.Parse(RequestBody(server));
+        var content = body.RootElement.GetProperty("messages")[0].GetProperty("content");
+
+        // content is an ARRAY of parts, not a plain string.
+        Assert.Equal(JsonValueKind.Array, content.ValueKind);
+
+        var parts = content.EnumerateArray().ToList();
+        Assert.Equal(2, parts.Count);
+
+        // Part 1: text (only emitted when the text is non-empty).
+        Assert.Equal("text", parts[0].GetProperty("type").GetString());
+        Assert.Equal("what is on it?", parts[0].GetProperty("text").GetString());
+
+        // Part 2: image_url with a data-URL rebuilt from the DataContent bytes.
+        Assert.Equal("image_url", parts[1].GetProperty("type").GetString());
+        var url = parts[1].GetProperty("image_url").GetProperty("url").GetString();
+        Assert.StartsWith("data:image/png;base64,", url);
+        Assert.EndsWith(pngBase64, url);
+    }
+
+    // ------------------------------------------------------------------
+    // (k2) regression: text-only user message keeps the plain-string content
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// Regression: a message WITHOUT DataContent must serialize <c>content</c> exactly as
+    /// before — a plain JSON string. The image path must never leak into the text-only path
+    /// (prompt-cache parity for existing sessions).
+    /// </summary>
+    [Fact(Timeout = 20000)]
+    public async Task Payload_TextOnlyUserMessage_KeepsPlainStringContent()
+    {
+        using var server = StartSseServer("data: [DONE]\n\n");
+        using var client = CreateClient(server);
+
+        await CollectUpdates(client);
+
+        using var body = JsonDocument.Parse(RequestBody(server));
+        var content = body.RootElement.GetProperty("messages")[0].GetProperty("content");
+
+        Assert.Equal(JsonValueKind.String, content.ValueKind);
+        Assert.Equal("hi", content.GetString());
+    }
 }

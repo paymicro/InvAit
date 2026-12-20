@@ -166,6 +166,74 @@ public class AfAgentFrameworkTests
         Assert.Contains("\"dryRun\":null", serialized, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The image seam: the transport payload tests construct <see cref="ChatMessage"/> DIRECTLY,
+    /// so if <c>Map</c> dropped <c>WireMessage.Images</c> no test would fail — the bytes would just
+    /// silently never reach the wire. This is the only place the wire image list is proven to
+    /// become <c>TextContent</c> + <c>DataContent</c>.
+    /// </summary>
+    [Fact]
+    public void Map_UserMessageWithImages_ProducesTextAndDataContents()
+    {
+        // 1x1 transparent PNG — the same canonical image the transport payload tests use.
+        const string pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+        var user = new WireMessage
+        {
+            Role = ChatMessageRole.User,
+            Content = "look",
+            Images = [new ChatImage("image/png", pngBase64, "shot.png")]
+        };
+
+        var mapped = AfMessageMapper.Map([user]);
+
+        Assert.Single(mapped);
+        Assert.Equal(ChatRole.User, mapped[0].Role);
+        Assert.Equal(2, mapped[0].Contents.Count);
+
+        var text = Assert.IsType<TextContent>(mapped[0].Contents[0]);
+        Assert.Equal("look", text.Text);
+
+        var data = Assert.IsType<DataContent>(mapped[0].Contents[1]);
+        Assert.Equal("image/png", data.MediaType);
+        Assert.Equal(Convert.FromBase64String(pngBase64), data.Data.ToArray());
+    }
+
+    [Fact]
+    public void Map_UserMessageImagesOnly_NoEmptyTextContent()
+    {
+        // Image-only turn: an empty text part would be an empty user content part on the wire.
+        const string pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+        var user = new WireMessage
+        {
+            Role = ChatMessageRole.User,
+            Content = "",
+            Images = [new ChatImage("image/png", pngBase64)]
+        };
+
+        var mapped = AfMessageMapper.Map([user]);
+
+        Assert.Single(mapped);
+        var data = Assert.IsType<DataContent>(Assert.Single(mapped[0].Contents));
+        Assert.Equal("image/png", data.MediaType);
+        Assert.Equal(Convert.FromBase64String(pngBase64), data.Data.ToArray());
+    }
+
+    [Fact]
+    public void Map_TextOnlyUserMessage_Unchanged()
+    {
+        // Regression: without images the user path must stay byte-for-byte what it was —
+        // a single TextContent, no DataContent (prompt-cache parity).
+        var user = new WireMessage { Role = ChatMessageRole.User, Content = "hi" };
+
+        var mapped = AfMessageMapper.Map([user]);
+
+        Assert.Single(mapped);
+        Assert.Equal(ChatRole.User, mapped[0].Role);
+        var text = Assert.IsType<TextContent>(Assert.Single(mapped[0].Contents));
+        Assert.Equal("hi", text.Text);
+        Assert.Empty(mapped[0].Contents.OfType<DataContent>());
+    }
+
     // ── AfToolMapper ─────────────────────────────────────────────────────────────
 
     [Fact]

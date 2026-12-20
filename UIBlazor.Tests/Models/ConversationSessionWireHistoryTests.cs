@@ -227,4 +227,111 @@ public class ConversationSessionWireHistoryTests
         Assert.Equal(2, messages.Count); // system + user
         Assert.Equal("hi", lastUser?.Content);
     }
+
+    /// <summary>
+    /// Stage 2: картинки пользователя едут в wire вместе со своим сообщением — BuildWire
+    /// (вход турового цикла) передаёт те же записи вниз, чтобы запрос к провайдеру и пузырь UI
+    /// рендерили один и тот же набор вложений.
+    /// </summary>
+    [Fact]
+    public void BuildWire_UserImages_CarriedOnWireMessage()
+    {
+        // Arrange: пользовательский тур с двумя вложениями + обычный ответ ассистента.
+        var session = CreateSession();
+        var img1 = new ChatImage("image/png", "AAAA", "shot1.png");
+        var img2 = new ChatImage("image/jpeg", "BBBB");
+        var u0 = VisualChatMessage.CreateUser("look at these", images: [img1, img2]);
+        var a1 = new VisualChatMessage { Role = ChatMessageRole.Assistant, Content = "seen" };
+
+        session.AddMessage(u0);
+        session.AddMessage(a1);
+
+        // Act
+        var (messages, _) = session.BuildWire("sys");
+
+        // Assert: wire-сообщение пользователя несёт ТЕ ЖЕ записи (один набор вложений,
+        // без перекодировки и копии, которая могла бы разойтись с сессией).
+        var wireUser = Assert.Single(messages, m => m.Role == ChatMessageRole.User);
+        Assert.Same(u0.Images, wireUser.Images);
+        Assert.Same(img1, wireUser.Images![0]);
+        Assert.Same(img2, wireUser.Images[1]);
+
+        // Картинки несёт только роль user: даже рукотворное сообщение другой роли с Images
+        // в wire их не получает.
+        session.AddMessage(new VisualChatMessage { Role = ChatMessageRole.Assistant, Content = "weird", Images = [img1] });
+        var (withWeird, _) = session.BuildWire("sys");
+        Assert.All(withWeird.Where(m => m.Role != ChatMessageRole.User), m => Assert.Null(m.Images));
+    }
+
+    /// <summary>
+    /// Запрос компрессии картинки срезает: суммаризатору нужен ТЕКСТ свёртываемого куска,
+    /// base64 разрос бы запрос. Сами сообщения вложения сохраняют — UI и каждый следующий
+    /// BuildWire-тур их по-прежнему видит.
+    /// </summary>
+    [Fact]
+    public void Compress_UserImages_StrippedFromCompressionRequest()
+    {
+        // Arrange: u0 с картинкой лежит в СВЁРТЫВАЕМОЙ части (компрессия пропускает
+        // последний пользовательский тур с его ответом) — его wire-форма и есть то,
+        // что получает суммаризатор.
+        var session = CreateSession();
+        var u0 = VisualChatMessage.CreateUser("first question", images: [new ChatImage("image/png", "AAAA")]);
+        var a1 = new VisualChatMessage { Role = ChatMessageRole.Assistant, Content = "first answer" };
+        var u2 = VisualChatMessage.CreateUser("second question");
+        var a3 = new VisualChatMessage { Role = ChatMessageRole.Assistant, Content = "second answer" };
+
+        session.AddMessage(u0);
+        session.AddMessage(a1);
+        session.AddMessage(u2);
+        session.AddMessage(a3);
+
+        // Act
+        var (compressed, lastUserMessage) = session.GetFormattedMessagesForCompress();
+
+        // Assert: текст u0 в запросе есть, картинок нет нигде — ни в свёрнутой истории,
+        // ни в системном, ни в финальном промпте суммаризатора.
+        Assert.Contains(compressed, m => m.Content == "first question");
+        Assert.DoesNotContain(compressed, m => m.Images is not null);
+        Assert.Equal("second question", lastUserMessage?.Content);
+
+        // Сессия вложения не потеряла: следующий тур их снова видит.
+        var (wire, _) = session.BuildWire("sys");
+        Assert.Same(u0.Images, Assert.Single(wire, m => m.Content == "first question").Images);
+    }
+
+    /// <summary>
+    /// Image-only тур (текст пуст, вложения есть) — валидное сообщение: BuildWire несёт его
+    /// картинки как есть, а запрос компрессии подставляет текстовый маркер вместо срезанного
+    /// base64 — пустое user-сообщение провайдеры отклоняют.
+    /// </summary>
+    [Fact]
+    public void Compress_ImageOnlyTurn_GetsTextMarkerInsteadOfEmptyContent()
+    {
+        // Arrange: u0 — image-only тур в свёртываемой части.
+        var session = CreateSession();
+        var u0 = VisualChatMessage.CreateUser("", images: [new ChatImage("image/png", "AAAA")]);
+        var a1 = new VisualChatMessage { Role = ChatMessageRole.Assistant, Content = "first answer" };
+        var u2 = VisualChatMessage.CreateUser("second question");
+        var a3 = new VisualChatMessage { Role = ChatMessageRole.Assistant, Content = "second answer" };
+
+        session.AddMessage(u0);
+        session.AddMessage(a1);
+        session.AddMessage(u2);
+        session.AddMessage(a3);
+
+        // Act
+        var (compressed, _) = session.GetFormattedMessagesForCompress();
+
+        // Assert: в запросе компрессии u0 представлен маркером, а не пустой строкой;
+        // картинок по-прежнему нигде нет.
+        var collapsedUser = Assert.Single(compressed, m => m.Role == ChatMessageRole.User && m.Content!.StartsWith("(user attached"));
+        Assert.Equal("(user attached 1 image(s))", collapsedUser.Content);
+        Assert.DoesNotContain(compressed, m => m.Images is not null);
+
+        // BuildWire (includeImages: true) тот же тур несёт как есть: пустой текст + картинки.
+        var (wire, _) = session.BuildWire("sys");
+        var wireImageOnly = Assert.Single(wire, m => m.Role == ChatMessageRole.User && m.Images is { Count: 1 });
+        Assert.Equal("", wireImageOnly.Content);
+        Assert.Same(u0.Images, wireImageOnly.Images);
+    }
 }

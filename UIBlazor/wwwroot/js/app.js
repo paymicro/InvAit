@@ -471,3 +471,63 @@ window.addEventListener('message', (event) => {
         window.vscodeInterop.handleVsMessage(event.data.message.payload);
     }
 });
+
+// ── Вставка изображений из буфера обмена ────────────────────────────────────
+// Реестр живых paste-обработчиков, ключ — сам элемент. Форма `x = x || new WeakMap()`
+// переживает повторную загрузку скрипта: повторный `var` не затирает уже собранный
+// реестр, и уже подвешенные обработчики не осиротеют.
+var imagePasteHandlers = imagePasteHandlers || new WeakMap();
+
+// Подписка поля ввода чата на вставку изображений (вызывается из Blazor при init):
+// из clipboardData забираются только файлы-изображения и уходят в C# как data:URL.
+// preventDefault вызывается ТОЛЬКО когда найдена хотя бы одна картинка — обычная
+// вставка текста работает штатно. Повторный init на тот же элемент игнорируется.
+window.initImagePaste = function (dotNetRef, elementId) {
+    var el = document.getElementById(elementId);
+    if (!el) return;
+
+    // Guard double-init: у одного элемента не больше одного обработчика,
+    // сколько бы раз инициализация ни повторилась
+    if (imagePasteHandlers.has(el)) return;
+
+    function handler(e) {
+        var files = (e.clipboardData && e.clipboardData.files) || [];
+        var images = [];
+        for (var i = 0; i < files.length; i++) {
+            if (files[i].type && files[i].type.indexOf('image/') === 0) images.push(files[i]);
+        }
+        if (images.length === 0) return;
+        e.preventDefault();
+        images.forEach(function (file) {
+            var reader = new FileReader();
+            reader.onload = function () {
+                try {
+                    // invokeMethodAsync возвращает Promise: отказ (компонент уже уничтожен)
+                    // асинхронный, try/catch его не видит — нужен .catch.
+                    var p = dotNetRef.invokeMethodAsync('AddImageFromDataUrl', reader.result, file.name || '');
+                    if (p && p.catch) p.catch(function (err) { console.error('image paste failed', err); });
+                } catch (err) {
+                    console.error('image paste failed', err);
+                }
+            };
+            reader.readAsDataURL(file);
+        });
+    }
+
+    imagePasteHandlers.set(el, handler);
+    el.addEventListener('paste', handler);
+    return "OK";
+};
+
+// Отписка от вставки изображений (вызывается из Blazor при dispose): снимаем
+// listener и убираем элемент из реестра, чтобы его можно было инициализировать заново.
+window.disposeImagePaste = function (elementId) {
+    var el = document.getElementById(elementId);
+    if (!el) return;
+
+    var handler = imagePasteHandlers.get(el);
+    if (handler) {
+        el.removeEventListener('paste', handler);
+        imagePasteHandlers.delete(el);
+    }
+};

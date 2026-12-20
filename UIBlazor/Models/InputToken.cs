@@ -29,3 +29,19 @@ public class FileToken : InputToken
 
     public override string GetDisplayText() => $"@{FileName}";
 }
+
+/// <summary>
+/// Токен изображения (вставка из буфера)
+/// </summary>
+public class ImageToken : InputToken
+{
+    public string FileName { get; set; } = string.Empty;
+    public string MimeType { get; set; } = string.Empty;
+    public string Base64 { get; set; } = string.Empty;
+
+    /// <summary>Готовый data-URL для превью; [JsonIgnore] — тот же принцип, что у ChatImage.DataUrl.</summary>
+    [JsonIgnore]
+    public string DataUrl => $"data:{MimeType};base64,{Base64}";
+
+    public override string GetDisplayText() => FileName;
+}

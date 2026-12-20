@@ -54,6 +54,27 @@ internal static class AfMessageMapper
                     break;
 
                 default:
+                    // Картинки приходят только в сообщениях пользователя (PrepareMessages):
+                    // текст + по одному DataContent на изображение. Bytes-конструктор с явным
+                    // media type — строковый трактует вход как data URI. Без картинок путь
+                    // не меняется — байт-в-байт как раньше (prompt-cache parity).
+                    if (wire.Images is { Count: > 0 } images)
+                    {
+                        var contents = new List<AIContent>();
+                        if (!string.IsNullOrEmpty(wire.Content))
+                        {
+                            contents.Add(new TextContent(wire.Content));
+                        }
+
+                        foreach (var image in images)
+                        {
+                            contents.Add(new DataContent(Convert.FromBase64String(image.Base64), image.MimeType));
+                        }
+
+                        result.Add(new ChatMessage(new ChatRole(wire.Role), contents));
+                        break;
+                    }
+
                     result.Add(new ChatMessage(new ChatRole(wire.Role), wire.Content ?? string.Empty));
                     break;
             }

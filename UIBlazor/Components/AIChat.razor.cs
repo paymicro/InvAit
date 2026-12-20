@@ -61,9 +61,14 @@ public partial class AiChat : RadzenComponent
         await InvokeAsync(StateHasChanged);
     }
 
-    public async Task SendMessageAsync(string content)
+    public async Task SendMessageAsync(string content) => await SendMessageAsync(content, null);
+
+    public async Task SendMessageAsync(string content, IReadOnlyList<ChatImage>? images)
     {
-        if (string.IsNullOrWhiteSpace(content))
+        // Картинка без текста — валидное сообщение (image-only тур): конвейер от маппера
+        // до провайдерских payload'ов его уже умеет. Отказ — только когда пусты И текст,
+        // И вложения.
+        if (string.IsNullOrWhiteSpace(content) && images is not { Count: > 0 })
             return;
 
         // Во время сжатия interject отклоняется — компрессия перезаписывает историю из
@@ -71,7 +76,7 @@ public partial class AiChat : RadzenComponent
         if (IsLoading && !_acceptInterjects)
             return;
 
-        var userMessage = VisualChatMessage.CreateUser(content, IsShortMessage(content));
+        var userMessage = VisualChatMessage.CreateUser(content, IsShortMessage(content), images);
 
         ChatService.Session.AddMessage(userMessage);
         await ScrollToBottomAsync();

@@ -234,4 +234,58 @@ public class ConversationSessionTests
     }
 
     #endregion
+
+    #region Image persistence
+
+    /// <summary>
+    /// Сессия сериализуется дефолтными опциями JsonSerializer (LocalStorageService):
+    /// (1) base64 картинки пишется ОДИН раз — DataUrl обязан быть [JsonIgnore], иначе
+    /// localStorage получает двойной payload и квота 5 МБ сносит чужие сессии;
+    /// (2) текстовое сообщение не пишет "Images" вовсе — пустой список нормализован в null.
+    /// </summary>
+    [Fact]
+    public void Serialize_ImagePayloadWrittenOnce_AndTextOnlyMessageHasNoImagesField()
+    {
+        // Arrange
+        var session = new ConversationSession { Id = "s" };
+        var image = new ChatImage("image/png", "QUJD", "shot.png");
+        session.AddMessage(VisualChatMessage.CreateUser("look", images: [image]));
+        session.AddMessage(VisualChatMessage.CreateUser("plain text"));
+
+        // Act — те же опции, что у LocalStorageService
+        var json = JsonSerializer.Serialize(session);
+
+        // Assert: base64 встречается ровно один раз (DataUrl не сериализован)
+        Assert.Equal(1, CountOccurrences(json, "QUJD"));
+        Assert.DoesNotContain("data:image/png;base64", json);
+
+        // Текстовое сообщение не несёт поля Images вообще
+        using var doc = JsonDocument.Parse(json);
+        var messages = doc.RootElement.GetProperty("Messages");
+        var plain = messages.EnumerateArray().Single(m => m.GetProperty("Content").GetString() == "plain text");
+        Assert.False(plain.TryGetProperty("Images", out _));
+
+        // А сообщение с картинкой — несёт, и после десериализации картинка цела
+        var restored = JsonSerializer.Deserialize<ConversationSession>(json)!;
+        var restoredImage = Assert.Single(restored.GetMessagesSnapshot().Single(m => m.Content == "look").Images!);
+        Assert.Equal(image, restoredImage);
+    }
+
+    [Fact]
+    public void CreateUser_EmptyImagesList_NormalizedToNull()
+    {
+        // Поле ввода всегда отдаёт List (не null) — CreateUser — единственная точка нормализации
+        var message = VisualChatMessage.CreateUser("text", images: []);
+        Assert.Null(message.Images);
+    }
+
+    private static int CountOccurrences(string text, string value)
+    {
+        var count = 0;
+        for (var i = text.IndexOf(value, StringComparison.Ordinal); i >= 0; i = text.IndexOf(value, i + value.Length, StringComparison.Ordinal))
+            count++;
+        return count;
+    }
+
+    #endregion
 }

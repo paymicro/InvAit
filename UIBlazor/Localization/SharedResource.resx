@@ -540,8 +540,8 @@
   <data name="MaxIterationsPerSubAgent" xml:space="preserve">
     <value>Max iterations per sub-agent</value>
   </data>
-  <data name="MaxExecutionTimePerSubAgent" xml:space="preserve">
-    <value>Max execution time per sub-agent</value>
+  <data name="SubAgentExecutionTime" xml:space="preserve">
+    <value>Sub-agent execution time</value>
   </data>
   <data name="SubAgentAllTools" xml:space="preserve">
     <value>All tools</value>
@@ -752,5 +752,17 @@
   </data>
   <data name="EditDryRunTooltip" xml:space="preserve">
     <value>Nothing was written: the edits were only simulated.</value>
+  </data>
+  <data name="ImageTooLarge" xml:space="preserve">
+    <value>Image is too large (max {0} MB)</value>
+  </data>
+  <data name="ImageUnsupportedFormat" xml:space="preserve">
+    <value>Unsupported image format. Supported: PNG, JPEG, GIF, WebP</value>
+  </data>
+  <data name="TooManyImages" xml:space="preserve">
+    <value>Too many images in one message (max {0})</value>
+  </data>
+  <data name="ImagesTotalTooLarge" xml:space="preserve">
+    <value>Attached images are too large in total (max {0} MB per message)</value>
   </data>
 </root>

@@ -38,6 +38,59 @@ public class AiChatSendMessageTests : AiChatTestsBase
     }
 
     [Fact]
+    public async Task SendMessageAsync_WithImages_CreatesUserMessageWithImages()
+    {
+        // Arrange - the turn produces no payload at all: only the user message (and the
+        // images riding on it) reaching the session matters here.
+        CommonOptions.MaxRetries = 1;
+        var image = new ChatImage("image/png", "<small base64>", "shot.png");
+        MockChatService
+            .Setup(x => x.GetTurnCompletionsAsync(It.IsAny<ConversationSession>(), It.IsAny<VisualChatMessage?>(),
+                It.IsAny<IReadOnlyList<Tool>?>(), It.IsAny<CompletionsResult>(), It.IsAny<CancellationToken>()))
+            .Returns(AsyncEnumerable.Empty<ChatDelta>);
+        MockChatService.Setup(x => x.SaveSessionAsync()).Returns(Task.CompletedTask);
+
+        var cut = Render<AiChat>();
+
+        // Act - the images overload
+        await cut.InvokeAsync(async () => await cut.Instance.SendMessageAsync("look at this", new[] { image }));
+
+        // Assert - the user message carries the same image
+        var sessionMessages = Session.GetMessagesSnapshot();
+        Assert.Equal(ChatMessageRole.User, sessionMessages[0].Role);
+        Assert.Equal("look at this", sessionMessages[0].Content);
+        Assert.NotNull(sessionMessages[0].Images);
+        Assert.Equal(image, Assert.Single(sessionMessages[0].Images!));
+    }
+
+    [Fact]
+    public async Task SendMessageAsync_ImageOnly_EmptyTextIsAllowed()
+    {
+        // Arrange - картинка без текста — валидное сообщение (image-only тур): пустой текст
+        // больше не отклоняется, если есть вложения. Мок-тур пуст, чтобы прогон завершился
+        // сразу и не зашумлять сессию.
+        CommonOptions.MaxRetries = 1;
+        var image = new ChatImage("image/png", "<small base64>", "shot.png");
+        MockChatService
+            .Setup(x => x.GetTurnCompletionsAsync(It.IsAny<ConversationSession>(), It.IsAny<VisualChatMessage?>(),
+                It.IsAny<IReadOnlyList<Tool>?>(), It.IsAny<CompletionsResult>(), It.IsAny<CancellationToken>()))
+            .Returns(AsyncEnumerable.Empty<ChatDelta>);
+        MockChatService.Setup(x => x.SaveSessionAsync()).Returns(Task.CompletedTask);
+
+        var cut = Render<AiChat>();
+
+        // Act - image-only: пустой текст + одно вложение
+        await cut.InvokeAsync(async () => await cut.Instance.SendMessageAsync("", new[] { image }));
+
+        // Assert - сообщение создано и попало в сессию
+        var sessionMessages = Session.GetMessagesSnapshot();
+        var userMessage = Assert.Single(sessionMessages, m => m.Role == ChatMessageRole.User);
+        Assert.Equal("", userMessage.Content);
+        Assert.NotNull(userMessage.Images);
+        Assert.Equal(image, Assert.Single(userMessage.Images!));
+    }
+
+    [Fact]
     public async Task SendMessageAsync_WhileStreaming_InterjectAddedWithoutNewRun()
     {
         // Arrange: the turn streams until released — IsLoading stays true.

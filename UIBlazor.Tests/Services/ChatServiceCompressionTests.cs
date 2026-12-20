@@ -364,6 +364,39 @@ public class ChatServiceCompressionTests
     }
 
     /// <summary>
+    /// Re-arming must count ATTACHED IMAGES: they ride along with every request (base64 → vision
+    /// tiles), so a text-only estimate let a session full of screenshots stay under the
+    /// compression gate forever — the gate read a number the request never had.
+    /// </summary>
+    [Fact]
+    public async Task Compress_ReArmedTokenEstimate_IncludesAttachedImages()
+    {
+        // Arrange: identical histories compressed the same way — one plain, one with images on
+        // the user messages of the KEPT windows (head/tail; the collapsed middle is gone in both).
+        using var bare = CreateService(new FakeCompressionGateway("## Goal\n- summary"));
+        Fill(bare.Session, 8);
+        await ConsumeAsync(bare.CompressSessionAsync(new CompletionsResult(), TestContext.Current.CancellationToken));
+
+        using var withImages = CreateService(new FakeCompressionGateway("## Goal\n- summary"));
+        var pictured = Fill(withImages.Session, 8);
+        // Fill alternates user/assistant from user: 0, 2 and 6 are the user messages compression
+        // keeps verbatim (head 0-2, tail 5-7; the middle 3-4 is replaced by the summary).
+        pictured[0].Images = [new ChatImage("image/png", "AAAA")];
+        pictured[2].Images = [new ChatImage("image/png", "AAAA"), new ChatImage("image/png", "BBBB")];
+        pictured[6].Images = [new ChatImage("image/png", "AAAA")];
+        await ConsumeAsync(withImages.CompressSessionAsync(new CompletionsResult(), TestContext.Current.CancellationToken));
+
+        // Assert: 4 surviving images × 4000 chars ÷ 4 chars-per-token = 1000 tokens each — the
+        // re-armed value must carry at least that on top of the identical text-only history.
+        const int imageCount = 4;
+        var expectedImageTokens = imageCount * 4000 / 4;
+        Assert.True(bare.Session.TotalTokens > 0);
+        Assert.True(
+            withImages.Session.TotalTokens >= bare.Session.TotalTokens + expectedImageTokens,
+            $"expected the image overhead to be counted: {withImages.Session.TotalTokens} < {bare.Session.TotalTokens} + {expectedImageTokens}");
+    }
+
+    /// <summary>
     /// Technical notes must not take part in compression planning: they are not context
     /// (BuildWire drops them), so collapsing one into the summary would edit a line the model
     /// never saw — and the plan windows would be computed over messages that do not exist in the

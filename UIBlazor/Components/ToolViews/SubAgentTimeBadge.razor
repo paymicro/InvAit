@@ -19,7 +19,7 @@
     finished branch freezes it and stops the clock.
 *@
 
-<RadzenBadge BadgeStyle="BadgeStyle.Light" Variant="Variant.Text" title="@SharedResource.MaxExecutionTimePerSubAgent">
+<RadzenBadge BadgeStyle="BadgeStyle.Light" Variant="Variant.Text" title="@SharedResource.SubAgentExecutionTime">
     <i class="fa-solid fa-clock"></i> @Text
 </RadzenBadge>
 
@@ -47,9 +47,13 @@
     private bool IsRunning
         => SubAgent.Status is SubAgentStatus.Running or SubAgentStatus.NeedAction or SubAgentStatus.Paused;
 
+    private string TextLeft => SubAgent.TimeLimitSeconds > 0
+        ? $"/{ClockText.Format(SubAgent.TimeLimitSeconds * 1000.0)}"
+        : string.Empty;
+
     /// <summary>Spent of allowed, e.g. "0:45/5:00".</summary>
     private string Text
-        => $"{ClockText.Format(ElapsedMs)}/{ClockText.Format(SubAgent.TimeLimitSeconds * 1000.0)}";
+        => $"{ClockText.Format(ElapsedMs)}{TextLeft}";
 
     private double ElapsedMs
         => ((SubAgent.CompletedAt ?? DateTime.Now) - SubAgent.StartedAt).TotalMilliseconds;

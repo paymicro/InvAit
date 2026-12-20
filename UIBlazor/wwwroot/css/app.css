@@ -1080,3 +1080,21 @@ code.hljs {
 .rz-tooltip * {
     pointer-events: none !important;
 }
+
+/* ── Приложенные пользователем картинки ──────────────────────────────────────
+   Миниатюры под текстом сообщения: сначала текст, картинки ниже (конвенция чата). */
+.chat-user-images {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+    justify-content: flex-end; /* пузырь пользователя выравнивается вправо */
+}
+
+.chat-user-image {
+    max-height: 220px;
+    max-width: 100%;
+    border-radius: 8px;
+    border: 1px solid var(--rz-base-400);
+    object-fit: contain;
+}

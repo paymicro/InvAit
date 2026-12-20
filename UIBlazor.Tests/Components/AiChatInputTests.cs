@@ -95,6 +95,10 @@ public class AiChatInputTests : BunitContext
         // Add Radzen components
         Services.AddRadzenComponents();
 
+        // AddImageFromDataUrl rejections surface as Radzen notifications logged via UiErrorLogger
+        Services.AddSingleton(new UiErrorLogger(new Mock<IJSRuntime>().Object));
+        Services.AddSingleton<Radzen.NotificationService>();
+
         // Setup JSInterop for Radzen
         JSInterop.SetupVoid("Radzen.preventArrows", _ => true);
 
@@ -104,28 +108,40 @@ public class AiChatInputTests : BunitContext
 
     private void RegisterComponentStubs()
     {
-        // Stub for FileChip - includes remove button for testing
-        ComponentFactories.AddStub<FileChip>(parameters => builder =>
+        // Stub for AttachmentChip - includes remove button for testing
+        ComponentFactories.AddStub<AttachmentChip>(parameters => builder =>
         {
             var token = parameters.Get(p => p.Token);
-            var icon = parameters.Get(p => p.Icon);
             var onRemoveClick = parameters.Get(p => p.OnRemoveClick);
 
             builder.OpenElement(0, "div");
-            builder.AddAttribute(1, "class", "file-chip-stub");
-            builder.AddAttribute(2, "data-file-path", token?.FilePath);
-            builder.AddAttribute(3, "data-icon", icon);
-            builder.AddContent(4, token?.FileName ?? "No file");
+            builder.AddAttribute(1, "class", token is ImageToken ? "attachment-chip-stub image-chip" : "attachment-chip-stub");
+            if (token is ImageToken img)
+            {
+                builder.OpenElement(2, "img");
+                builder.AddAttribute(3, "src", img.DataUrl);
+                builder.AddAttribute(4, "alt", img.FileName);
+                builder.CloseElement();
+            }
+            else if (token is FileToken file)
+            {
+                // Icon читаем здесь: ветка картинок в AiChatInput его не передаёт,
+                // а parameters.Get бросает исключение для не переданного параметра
+                var icon = parameters.Get(p => p.Icon);
+                builder.AddAttribute(5, "data-file-path", file.FilePath);
+                builder.AddAttribute(6, "data-icon", icon);
+                builder.AddContent(7, file.FileName);
+            }
 
             // Add remove button
-            builder.OpenElement(5, "button");
-            builder.AddAttribute(6, "class", "chip-remove");
-            builder.AddAttribute(7, "type", "button");
+            builder.OpenElement(8, "button");
+            builder.AddAttribute(9, "class", "chip-remove");
+            builder.AddAttribute(10, "type", "button");
             if (onRemoveClick.HasDelegate)
             {
-                builder.AddAttribute(8, "onclick", EventCallback.Factory.Create(this, () => onRemoveClick.InvokeAsync(token)));
+                builder.AddAttribute(11, "onclick", EventCallback.Factory.Create(this, () => onRemoveClick.InvokeAsync(token)));
             }
-            builder.AddContent(9, "×");
+            builder.AddContent(12, "×");
             builder.CloseElement();
 
             builder.CloseElement();
@@ -496,7 +512,7 @@ public class AiChatInputTests : BunitContext
         await cut.InvokeAsync(() => textarea.KeyDown("Tab"));
 
         // Assert - file chip should be added
-        var fileChip = cut.Find(".file-chip-stub");
+        var fileChip = cut.Find(".attachment-chip-stub");
         Assert.NotNull(fileChip);
         Assert.Throws<ElementNotFoundException>(() => cut.Find(".hints-menu"));
     }
@@ -515,7 +531,7 @@ public class AiChatInputTests : BunitContext
         await cut.InvokeAsync(() => textarea.KeyDown("Enter"));
 
         // Assert - file chip should be added
-        var fileChip = cut.Find(".file-chip-stub");
+        var fileChip = cut.Find(".attachment-chip-stub");
         Assert.NotNull(fileChip);
     }
 
@@ -545,10 +561,10 @@ public class AiChatInputTests : BunitContext
         string? sentMessage = null;
 
         var cut = Render<AiChatInput>(parameters => parameters
-            .Add(p => p.SendMessage, EventCallback.Factory.Create<string>(this, msg =>
+            .Add(p => p.SendMessage, EventCallback.Factory.Create<OutgoingMessage>(this, msg =>
             {
                 sendMessageCalled = true;
-                sentMessage = msg;
+                sentMessage = msg.Text;
             })));
 
         var textarea = cut.Find("textarea.text-input");
@@ -571,7 +587,7 @@ public class AiChatInputTests : BunitContext
         var sendMessageCalled = false;
 
         var cut = Render<AiChatInput>(parameters => parameters
-            .Add(p => p.SendMessage, EventCallback.Factory.Create<string>(this, _ => sendMessageCalled = true)));
+            .Add(p => p.SendMessage, EventCallback.Factory.Create<OutgoingMessage>(this, _ => sendMessageCalled = true)));
 
         var textarea = cut.Find("textarea.text-input");
 
@@ -603,7 +619,7 @@ public class AiChatInputTests : BunitContext
         await cut.InvokeAsync(() => textarea.KeyDown("Enter"));
 
         // Assert
-        var fileChip = cut.Find(".file-chip-stub");
+        var fileChip = cut.Find(".attachment-chip-stub");
         Assert.NotNull(fileChip);
         Assert.Contains("TestFile.cs", fileChip.TextContent);
     }
@@ -620,14 +636,14 @@ public class AiChatInputTests : BunitContext
         await cut.InvokeAsync(() => textarea.KeyDown("Enter"));
 
         // Verify chip is present
-        Assert.NotNull(cut.Find(".file-chip-stub"));
+        Assert.NotNull(cut.Find(".attachment-chip-stub"));
 
         // Act - click remove button on chip
         var removeButton = cut.Find(".chip-remove");
         await cut.InvokeAsync(() => removeButton.Click());
 
         // Assert - chip should be removed
-        Assert.Throws<ElementNotFoundException>(() => cut.Find(".file-chip-stub"));
+        Assert.Throws<ElementNotFoundException>(() => cut.Find(".attachment-chip-stub"));
     }
 
     [Fact]
@@ -662,7 +678,7 @@ public class AiChatInputTests : BunitContext
         string? sentMessage = null;
 
         var cut = Render<AiChatInput>(parameters => parameters
-            .Add(p => p.SendMessage, EventCallback.Factory.Create<string>(this, msg => sentMessage = msg)));
+            .Add(p => p.SendMessage, EventCallback.Factory.Create<OutgoingMessage>(this, msg => sentMessage = msg.Text)));
 
         var textarea = cut.Find("textarea.text-input");
 
@@ -682,7 +698,7 @@ public class AiChatInputTests : BunitContext
     {
         // Arrange
         var cut = Render<AiChatInput>(parameters => parameters
-            .Add(p => p.SendMessage, EventCallback.Factory.Create<string>(this, _ => { })));
+            .Add(p => p.SendMessage, EventCallback.Factory.Create<OutgoingMessage>(this, _ => { })));
 
         var textarea = cut.Find("textarea.text-input");
 
@@ -704,7 +720,7 @@ public class AiChatInputTests : BunitContext
         var sendMessageCalled = false;
 
         var cut = Render<AiChatInput>(parameters => parameters
-            .Add(p => p.SendMessage, EventCallback.Factory.Create<string>(this, _ => sendMessageCalled = true)));
+            .Add(p => p.SendMessage, EventCallback.Factory.Create<OutgoingMessage>(this, _ => sendMessageCalled = true)));
 
         var textarea = cut.Find("textarea.text-input");
 
@@ -728,7 +744,7 @@ public class AiChatInputTests : BunitContext
             .ReturnsAsync(new VsToolResult { Result = "file content here" });
 
         var cut = Render<AiChatInput>(parameters => parameters
-            .Add(p => p.SendMessage, EventCallback.Factory.Create<string>(this, msg => sentMessage = msg)));
+            .Add(p => p.SendMessage, EventCallback.Factory.Create<OutgoingMessage>(this, msg => sentMessage = msg.Text)));
 
         var textarea = cut.Find("textarea.text-input");
 
@@ -763,7 +779,7 @@ public class AiChatInputTests : BunitContext
             .ReturnsAsync(new VsToolResult { Result = "FILE_CONTENT" });
 
         var cut = Render<AiChatInput>(parameters => parameters
-            .Add(p => p.SendMessage, EventCallback.Factory.Create<string>(this, msg => sentMessage = msg)));
+            .Add(p => p.SendMessage, EventCallback.Factory.Create<OutgoingMessage>(this, msg => sentMessage = msg.Text)));
 
         var textarea = cut.Find("textarea.text-input");
 
@@ -1115,7 +1131,7 @@ public class AiChatInputTests : BunitContext
             .Returns(formattedContent);
 
         var cut = Render<AiChatInput>(parameters => parameters
-            .Add(p => p.SendMessage, EventCallback.Factory.Create<string>(this, msg => sentMessage = msg)));
+            .Add(p => p.SendMessage, EventCallback.Factory.Create<OutgoingMessage>(this, msg => sentMessage = msg.Text)));
 
         var textarea = cut.Find("textarea.text-input");
 
@@ -1131,6 +1147,135 @@ public class AiChatInputTests : BunitContext
         Assert.Contains("### test.cs", sentMessage);
         Assert.Contains("1 | code line", sentMessage);
         Assert.DoesNotContain(rawJson, sentMessage);
+    }
+
+    #endregion
+
+    #region Image Paste Tests
+
+    private const string ValidPngDataUrl =
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+    [Fact]
+    public async Task AddImageFromDataUrl_ValidImage_AddsChip()
+    {
+        // Arrange
+        var cut = Render<AiChatInput>();
+
+        // Act
+        await cut.InvokeAsync(() => cut.Instance.AddImageFromDataUrl(ValidPngDataUrl, "shot.png"));
+
+        // Assert - chip with preview; имя больше не текст, а alt картинки
+        var chip = cut.Find(".image-chip");
+        Assert.NotNull(chip);
+        var img = chip.QuerySelector("img");
+        Assert.NotNull(img);
+        Assert.Equal("shot.png", img.GetAttribute("alt"));
+    }
+
+    [Fact]
+    public async Task AddImageFromDataUrl_UnsupportedMime_Rejected()
+    {
+        // Arrange
+        var cut = Render<AiChatInput>();
+
+        // Act - svg is not in the supported set
+        await cut.InvokeAsync(() => cut.Instance.AddImageFromDataUrl("data:image/svg+xml;base64,PHN2Zz4=", "icon.svg"));
+
+        // Assert
+        Assert.Throws<ElementNotFoundException>(() => cut.Find(".image-chip"));
+    }
+
+    [Fact]
+    public async Task AddImageFromDataUrl_TooLarge_Rejected()
+    {
+        // Arrange - base64 payload longer than 2 MB * 4/3 chars
+        var dataUrl = $"data:image/png;base64,{new string('A', 3_000_000)}";
+        var cut = Render<AiChatInput>();
+
+        // Act
+        await cut.InvokeAsync(() => cut.Instance.AddImageFromDataUrl(dataUrl, "big.png"));
+
+        // Assert
+        Assert.Throws<ElementNotFoundException>(() => cut.Find(".image-chip"));
+    }
+
+    [Fact]
+    public async Task AddImageFromDataUrl_FifthImage_Rejected()
+    {
+        // Arrange
+        var cut = Render<AiChatInput>();
+
+        // Act - add the allowed four
+        for (var i = 0; i < 4; i++)
+        {
+            await cut.InvokeAsync(() => cut.Instance.AddImageFromDataUrl(ValidPngDataUrl, $"shot{i}.png"));
+        }
+
+        // ...and the fifth, which must be rejected
+        await cut.InvokeAsync(() => cut.Instance.AddImageFromDataUrl(ValidPngDataUrl, "fifth.png"));
+
+        // Assert - still exactly four chips
+        Assert.Equal(4, cut.FindAll(".image-chip").Count);
+    }
+
+    [Fact]
+    public async Task AddImageFromDataUrl_TotalBudgetExceeded_Rejected()
+    {
+        // Arrange: два изображения по 1.5 МБ каждое — каждое в пределах MaxImageBytes (2 МБ),
+        // но суммарно 3 МБ > MaxTotalImageBytesPerMessage (2 МБ): сессия пишется одним ключом
+        // localStorage (квота ~5 МБ), и такой payload е║ не влез бы.
+        var oneAndHalfMb = new string('A', 2_000_000); // 2 000 000 * 3/4 = 1.5 МБ декодированных
+        var dataUrl = $"data:image/png;base64,{oneAndHalfMb}";
+        var cut = Render<AiChatInput>();
+
+        // Act - первая проходит, вторая превышает суммарный бюджет
+        await cut.InvokeAsync(() => cut.Instance.AddImageFromDataUrl(dataUrl, "first.png"));
+        await cut.InvokeAsync(() => cut.Instance.AddImageFromDataUrl(dataUrl, "second.png"));
+
+        // Assert - только одна картинка принята
+        Assert.Equal(1, cut.FindAll(".image-chip").Count);
+    }
+
+    [Fact]
+    public async Task Send_WithImageToken_InvokesCallbackWithImages()
+    {
+        // Arrange
+        OutgoingMessage? sent = null;
+
+        var cut = Render<AiChatInput>(parameters => parameters
+            .Add(p => p.SendMessage, EventCallback.Factory.Create<OutgoingMessage>(this, msg => sent = msg)));
+
+        var textarea = cut.Find("textarea.text-input");
+
+        await cut.InvokeAsync(() => cut.Instance.AddImageFromDataUrl(ValidPngDataUrl, "shot.png"));
+        await cut.InvokeAsync(() => textarea.Input("check this"));
+
+        // Act - press Enter
+        await cut.InvokeAsync(() => textarea.KeyDown("Enter"));
+
+        // Assert
+        Assert.NotNull(sent);
+        Assert.Contains("check this", sent.Text);
+        Assert.Single(sent.Images);
+        Assert.Equal("image/png", sent.Images[0].MimeType);
+        Assert.Equal("shot.png", sent.Images[0].FileName);
+    }
+
+    [Fact]
+    public async Task RemoveImageToken_RemovesChip()
+    {
+        // Arrange
+        var cut = Render<AiChatInput>();
+        await cut.InvokeAsync(() => cut.Instance.AddImageFromDataUrl(ValidPngDataUrl, "shot.png"));
+        Assert.NotNull(cut.Find(".image-chip"));
+
+        // Act
+        var removeButton = cut.Find(".image-chip .chip-remove");
+        await cut.InvokeAsync(() => removeButton.Click());
+
+        // Assert
+        Assert.Throws<ElementNotFoundException>(() => cut.Find(".image-chip"));
     }
 
     #endregion
@@ -1155,7 +1300,7 @@ public class AiChatInputTests : BunitContext
     [InlineData(".csproj", "fa-solid fa-cube")]
     [InlineData(".sln", "fa-solid fa-cube")]
     [InlineData(".unknown", "fa-solid fa-file")]
-    public async Task FileChip_ShowsCorrectIcon_ForFileExtension(string extension, string expectedIcon)
+    public async Task AttachmentChip_ShowsCorrectIcon_ForFileExtension(string extension, string expectedIcon)
     {
         // Arrange
         var fileName = $"Test{extension}";
@@ -1171,7 +1316,7 @@ public class AiChatInputTests : BunitContext
         await cut.InvokeAsync(() => textarea.KeyDown("Enter"));
 
         // Assert
-        var fileChip = cut.Find(".file-chip-stub");
+        var fileChip = cut.Find(".attachment-chip-stub");
         Assert.Equal(expectedIcon, fileChip.GetAttribute("data-icon"));
     }
 

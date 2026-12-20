@@ -18,6 +18,9 @@ public sealed class WireMessage
 
     /// <summary>For <see cref="ChatMessageRole.Assistant"/>: tool calls made by this turn.</summary>
     public IReadOnlyList<WireToolCall>? ToolCalls { get; init; }
+
+    /// <summary>For user messages: attached images, mapped to DataContent downstream.</summary>
+    public IReadOnlyList<ChatImage>? Images { get; init; }
 }
 
 /// <summary>

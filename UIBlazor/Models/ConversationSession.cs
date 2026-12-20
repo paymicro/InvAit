@@ -450,7 +450,18 @@ public class ConversationSession : BaseOptions
            && string.IsNullOrWhiteSpace(message.ReasoningContent)
            && message.ToolCalls is not { Count: > 0 };
 
-    private static IEnumerable<WireMessage> PrepareMessages(IEnumerable<VisualChatMessage> Input, IContentFilter? contentFilter = null)
+    /// <summary>
+    /// Форматирует нормализованные сообщения в wire-историю: assistant с tool_calls разворачивается
+    /// в assistant(tool_calls) + отдельные tool-сообщения с результатами, остальные проходят как есть.
+    /// </summary>
+    /// <param name="includeImages">
+    /// Переносить ли картинки сообщений пользователя в wire: <see cref="BuildWire"/> оставляет true
+    /// (туры их видят), запрос компрессии передаёт false — суммаризатору base64 не нужен.
+    /// </param>
+    private static IEnumerable<WireMessage> PrepareMessages(
+        IEnumerable<VisualChatMessage> Input,
+        IContentFilter? contentFilter = null,
+        bool includeImages = true)
     {
         var messages = new List<WireMessage>();
 
@@ -495,7 +506,23 @@ public class ConversationSession : BaseOptions
             }
             else
             {
-                messages.Add(new WireMessage { Role = message.Role, Content = message.Content });
+                // Картинки несёт только сообщение пользователя; при includeImages=false они
+                // остаются в сессии, но не едут в запрос.
+                var images = includeImages && message.Role == ChatMessageRole.User ? message.Images : null;
+
+                // Image-only тур в запросе компрессии остался бы без единого контента (текст пуст,
+                // картинки срезаны) — провайдеры пустое user-сообщение отклоняют. Маркер вместо
+                // base64: суммаризатору важно знать, что пользователь присылал картинку.
+                var content = message.Content;
+                if (!includeImages
+                    && message.Role == ChatMessageRole.User
+                    && message.Images is { Count: > 0 }
+                    && string.IsNullOrWhiteSpace(content))
+                {
+                    content = $"(user attached {message.Images.Count} image(s))";
+                }
+
+                messages.Add(new WireMessage { Role = message.Role, Content = content, Images = images });
             }
         }
 
@@ -526,7 +553,9 @@ public class ConversationSession : BaseOptions
         var lastUserMessage = snapshot.TakeLast(2).FirstOrDefault(m => m.Role == ChatMessageRole.User);
         var compressedMessages = snapshot.SkipLast(lastUserMessage is null ? 1 : 2);
 
-        messages.AddRange(PrepareMessages(compressedMessages, contentFilter));
+        // Суммаризатору картинки не нужны — base64 разрос бы запрос компрессии;
+        // сами сообщения картинки сохраняют (UI и последующие туры их видят).
+        messages.AddRange(PrepareMessages(compressedMessages, contentFilter, includeImages: false));
 
         messages.Add(new WireMessage
         {

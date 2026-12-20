@@ -104,6 +104,10 @@ tool schemas**. The schemas ride along with every request (a strict-mode toolset
 tokens of constant overhead), and they were missing from the estimate, so the re-armed value was
 systematically lower than the provider usage it replaces.
 
+Attached images count too, as a FLAT per-image figure (`ImageEstimateChars`, 4 000 chars ≈ 1 000
+tokens): providers charge vision tiles with no predictable formula, and text-only counting meant a
+session full of screenshots never tripped the compression gate at all.
+
 ## Token accounting
 
 Two different numbers, deliberately:

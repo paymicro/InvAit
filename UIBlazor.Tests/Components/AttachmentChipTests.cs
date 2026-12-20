@@ -1,11 +1,11 @@
 namespace UIBlazor.Tests.Components;
 
 /// <summary>
-/// Tests for <see cref="FileChip"/>
+/// Tests for <see cref="AttachmentChip"/>
 /// </summary>
-public class FileChipTests : BunitContext
+public class AttachmentChipTests : BunitContext
 {
-    public FileChipTests()
+    public AttachmentChipTests()
     {
         Services.AddRadzenComponents();
     }
@@ -23,7 +23,7 @@ public class FileChipTests : BunitContext
         };
 
         // Act
-        var cut = Render<FileChip>(parameters => parameters
+        var cut = Render<AttachmentChip>(parameters => parameters
             .Add(p => p.Token, token));
 
         // Assert
@@ -42,7 +42,7 @@ public class FileChipTests : BunitContext
         };
 
         // Act
-        var cut = Render<FileChip>(parameters => parameters
+        var cut = Render<AttachmentChip>(parameters => parameters
             .Add(p => p.Token, token)
             .Add(p => p.Icon, "fa-solid fa-file-code"));
 
@@ -63,7 +63,7 @@ public class FileChipTests : BunitContext
         };
 
         // Act
-        var cut = Render<FileChip>(parameters => parameters
+        var cut = Render<AttachmentChip>(parameters => parameters
             .Add(p => p.Token, token));
 
         // Assert
@@ -83,7 +83,7 @@ public class FileChipTests : BunitContext
         };
 
         // Act - don't set Icon parameter
-        var cut = Render<FileChip>(parameters => parameters
+        var cut = Render<AttachmentChip>(parameters => parameters
             .Add(p => p.Token, token));
 
         // Assert - should use default FA icon "fa-solid fa-file"
@@ -102,7 +102,7 @@ public class FileChipTests : BunitContext
         };
 
         // Act
-        var cut = Render<FileChip>(parameters => parameters
+        var cut = Render<AttachmentChip>(parameters => parameters
             .Add(p => p.Token, token)
             .Add(p => p.Icon, "fa-solid fa-bolt"));
 
@@ -122,7 +122,7 @@ public class FileChipTests : BunitContext
         };
 
         // Act
-        var cut = Render<FileChip>(parameters => parameters
+        var cut = Render<AttachmentChip>(parameters => parameters
             .Add(p => p.Token, token)
             .Add(p => p.Icon, "fa-solid fa-file-code"));
 
@@ -152,7 +152,7 @@ public class FileChipTests : BunitContext
         };
 
         // Act
-        var cut = Render<FileChip>(parameters => parameters
+        var cut = Render<AttachmentChip>(parameters => parameters
             .Add(p => p.Token, token));
 
         // Assert
@@ -171,7 +171,7 @@ public class FileChipTests : BunitContext
         };
 
         // Act
-        var cut = Render<FileChip>(parameters => parameters
+        var cut = Render<AttachmentChip>(parameters => parameters
             .Add(p => p.Token, token));
 
         // Assert
@@ -190,7 +190,7 @@ public class FileChipTests : BunitContext
         };
 
         // Act
-        var cut = Render<FileChip>(parameters => parameters
+        var cut = Render<AttachmentChip>(parameters => parameters
             .Add(p => p.Token, token));
 
         // Assert
@@ -210,7 +210,7 @@ public class FileChipTests : BunitContext
         };
 
         // Act
-        var cut = Render<FileChip>(parameters => parameters
+        var cut = Render<AttachmentChip>(parameters => parameters
             .Add(p => p.Token, token));
 
         // Assert - file name should be displayed (CSS handles truncation)
@@ -228,7 +228,7 @@ public class FileChipTests : BunitContext
             FileName = "FirstFile.cs"
         };
 
-        var cut = Render<FileChip>(parameters => parameters
+        var cut = Render<AttachmentChip>(parameters => parameters
             .Add(p => p.Token, token1));
 
         // Assert initial state
@@ -260,7 +260,7 @@ public class FileChipTests : BunitContext
             FileName = "file.cs"
         };
 
-        var cut = Render<FileChip>(parameters => parameters
+        var cut = Render<AttachmentChip>(parameters => parameters
             .Add(p => p.Token, token)
             .Add(p => p.Icon, "fa-solid fa-file-code"));
 
@@ -293,11 +293,11 @@ public class FileChipTests : BunitContext
         };
 
         var removeClicked = false;
-        FileToken? receivedToken = null;
+        InputToken? receivedToken = null;
 
-        var cut = Render<FileChip>(parameters => parameters
+        var cut = Render<AttachmentChip>(parameters => parameters
             .Add(p => p.Token, token)
-            .Add(p => p.OnRemoveClick, EventCallback.Factory.Create<FileToken>(this, t =>
+            .Add(p => p.OnRemoveClick, EventCallback.Factory.Create<InputToken>(this, t =>
             {
                 removeClicked = true;
                 receivedToken = t;
@@ -324,21 +324,21 @@ public class FileChipTests : BunitContext
             FileContent = "file content here"
         };
 
-        FileToken? receivedToken = null;
+        FileToken? receivedFileToken = null;
 
-        var cut = Render<FileChip>(parameters => parameters
+        var cut = Render<AttachmentChip>(parameters => parameters
             .Add(p => p.Token, token)
-            .Add(p => p.OnRemoveClick, EventCallback.Factory.Create<FileToken>(this, t => receivedToken = t)));
+            .Add(p => p.OnRemoveClick, EventCallback.Factory.Create<InputToken>(this, t => receivedFileToken = t as FileToken)));
 
         // Act
         var removeButton = cut.Find(".chip-remove");
         await cut.InvokeAsync(() => removeButton.Click());
 
         // Assert
-        Assert.NotNull(receivedToken);
-        Assert.Equal("C:\\Projects\\MyApp\\Program.cs", receivedToken.FilePath);
-        Assert.Equal("Program.cs", receivedToken.FileName);
-        Assert.Equal("file content here", receivedToken.FileContent);
+        Assert.NotNull(receivedFileToken);
+        Assert.Equal("C:\\Projects\\MyApp\\Program.cs", receivedFileToken.FilePath);
+        Assert.Equal("Program.cs", receivedFileToken.FileName);
+        Assert.Equal("file content here", receivedFileToken.FileContent);
     }
 
     [Fact]
@@ -351,7 +351,7 @@ public class FileChipTests : BunitContext
             FileName = "file.cs"
         };
 
-        var cut = Render<FileChip>(parameters => parameters
+        var cut = Render<AttachmentChip>(parameters => parameters
             .Add(p => p.Token, token));
         // OnRemoveClick not set
 
@@ -373,9 +373,9 @@ public class FileChipTests : BunitContext
 
         var clickCount = 0;
 
-        var cut = Render<FileChip>(parameters => parameters
+        var cut = Render<AttachmentChip>(parameters => parameters
             .Add(p => p.Token, token)
-            .Add(p => p.OnRemoveClick, EventCallback.Factory.Create<FileToken>(this, _ => clickCount++)));
+            .Add(p => p.OnRemoveClick, EventCallback.Factory.Create<InputToken>(this, _ => clickCount++)));
 
         // Act - click multiple times
         var removeButton = cut.Find(".chip-remove");
@@ -402,7 +402,7 @@ public class FileChipTests : BunitContext
         };
 
         // Act
-        var cut = Render<FileChip>(parameters => parameters
+        var cut = Render<AttachmentChip>(parameters => parameters
             .Add(p => p.Token, token));
 
         // Assert
@@ -421,7 +421,7 @@ public class FileChipTests : BunitContext
         };
 
         // Act
-        var cut = Render<FileChip>(parameters => parameters
+        var cut = Render<AttachmentChip>(parameters => parameters
             .Add(p => p.Token, token));
 
         // Assert
@@ -440,7 +440,7 @@ public class FileChipTests : BunitContext
         };
 
         // Act
-        var cut = Render<FileChip>(parameters => parameters
+        var cut = Render<AttachmentChip>(parameters => parameters
             .Add(p => p.Token, token));
 
         // Assert
@@ -459,7 +459,7 @@ public class FileChipTests : BunitContext
         };
 
         // Act
-        var cut = Render<FileChip>(parameters => parameters
+        var cut = Render<AttachmentChip>(parameters => parameters
             .Add(p => p.Token, token));
 
         // Assert
@@ -493,7 +493,7 @@ public class FileChipTests : BunitContext
         };
 
         // Act
-        var cut = Render<FileChip>(parameters => parameters
+        var cut = Render<AttachmentChip>(parameters => parameters
             .Add(p => p.Token, token)
             .Add(p => p.Icon, icon));
 
@@ -517,7 +517,7 @@ public class FileChipTests : BunitContext
         };
 
         // Act
-        var cut = Render<FileChip>(parameters => parameters
+        var cut = Render<AttachmentChip>(parameters => parameters
             .Add(p => p.Token, token));
 
         // Assert - should render without errors
@@ -537,12 +537,41 @@ public class FileChipTests : BunitContext
         };
 
         // Act
-        var cut = Render<FileChip>(parameters => parameters
+        var cut = Render<AttachmentChip>(parameters => parameters
             .Add(p => p.Token, token));
 
         // Assert - should render without errors (FileContent is not displayed in UI)
         var nameSpan = cut.Find(".chip-name");
         Assert.Equal("file.cs", nameSpan.TextContent);
+    }
+
+    #endregion
+
+    #region ImageToken Tests
+
+    [Fact]
+    public void AttachmentChip_WithImageToken_RendersPreviewWithoutName()
+    {
+        // Arrange
+        var token = new ImageToken
+        {
+            FileName = "shot.png",
+            MimeType = "image/png",
+            Base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        };
+
+        // Act
+        var cut = Render<AttachmentChip>(parameters => parameters
+            .Add(p => p.Token, token));
+
+        // Assert - превью без имени, кнопка удаления поверх
+        var chip = cut.Find(".image-chip");
+        Assert.NotNull(chip);
+        var img = chip.QuerySelector("img");
+        Assert.NotNull(img);
+        Assert.StartsWith("data:image/png;base64,", img.GetAttribute("src"));
+        Assert.Throws<ElementNotFoundException>(() => cut.Find(".chip-name"));
+        Assert.NotNull(cut.Find(".chip-remove"));
     }
 
     #endregion

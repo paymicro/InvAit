@@ -2,6 +2,16 @@
     @if (Message.Role != ChatMessageRole.Assistant)
     {
         <MarkdownBlock Content="@Message.Content" IsStreaming="@Message.IsStreaming" />
+
+        if (Message.Images is { Count: > 0 })
+        {
+            <div class="chat-user-images">
+                @foreach (var image in Message.Images)
+                {
+                    <img class="chat-user-image" src="@image.DataUrl" alt="@image.FileName" />
+                }
+            </div>
+        }
     }
     else
     {

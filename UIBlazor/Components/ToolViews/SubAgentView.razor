@@ -66,10 +66,7 @@
                     <i class="fa-solid fa-repeat"></i> @SubAgent.IterationsUsed/@SubAgent.IterationLimit
                 </RadzenBadge>
             }
-            @if (SubAgent.TimeLimitSeconds > 0)
-            {
-                <SubAgentTimeBadge SubAgent="@SubAgent" />
-            }
+            <SubAgentTimeBadge SubAgent="@SubAgent" />
             @if (SubAgent.ToolCallsUsed > 0)
             {
                 <RadzenBadge BadgeStyle="BadgeStyle.Light" Variant="Variant.Text" title="@SharedResource.ToolCalls">

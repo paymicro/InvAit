@@ -1,0 +1,38 @@
+@* Чип вложения: файл (иконка + имя) или картинка (превью без имени) *@
+<div class="input-chip attachment-chip @(IsImage ? "image-chip" : "file-chip")">
+    @if (IsImage)
+    {
+        <img src="@ImageUrl" alt="@Token.GetDisplayText()" />
+    }
+    else
+    {
+        <i class="chip-icon @Icon"></i>
+        <span class="chip-name">@FileName</span>
+    }
+    <Tooltip Text="@SharedResource.Delete">
+        <button class="chip-remove" @onclick="OnRemove">×</button>
+    </Tooltip>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public InputToken Token { get; set; } = null!;
+
+    [Parameter]
+    public EventCallback<InputToken> OnRemoveClick { get; set; }
+
+    [Parameter]
+    public string Icon { get; set; } = "fa-solid fa-file";
+
+    private bool IsImage => Token is ImageToken;
+
+    private string? ImageUrl => (Token as ImageToken)?.DataUrl;
+
+    /// <summary>Имя файла без @-префикса: GetDisplayText у FileToken возвращает "@имя" для подстановки в текст.</summary>
+    private string? FileName => (Token as FileToken)?.FileName;
+
+    private async Task OnRemove()
+    {
+        await OnRemoveClick.InvokeAsync(Token);
+    }
+}

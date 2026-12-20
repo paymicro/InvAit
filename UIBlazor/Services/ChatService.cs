@@ -478,6 +478,9 @@ public class ChatService(
         }
     }
 
+    /// <summary>Плоская оценка одной приложенной картинки в символах (~1000 токенов): тайлы vision у провайдеров без предсказуемой формулы.</summary>
+    private const int ImageEstimateChars = 4_000;
+
     /// <summary>
     /// Rough context size of a request (~4 chars per token — the same heuristic the streaming
     /// estimate uses). Used to re-arm the compression threshold after a successful compression,
@@ -500,6 +503,10 @@ public class ChatService(
                 continue;
 
             chars += message.Content?.Length ?? 0;
+
+            // Картинки идут в запрос как base64 — провайдер считает их токенами (тайлы vision);
+            // плоская оценка за штуку, чтобы гейт компрессии их не игнорировал.
+            chars += message.Images is { Count: > 0 } images ? images.Count * ImageEstimateChars : 0;
             if (message.ToolCalls is not { Count: > 0 })
                 continue;
             foreach (var toolCall in message.ToolCalls)

@@ -13,45 +13,69 @@ public class LocalStorageService(IJSRuntime js, ILogger<LocalStorageService> log
         }
         catch (JSException ex) when (ex.Message.Contains("quota", StringComparison.OrdinalIgnoreCase))
         {
-            logger.LogWarning("localStorage quota exceeded for key '{key}'. Attempting cleanup...", key);
-            await TryCleanupOldSessionsAsync(key);
-            // Retry after cleanup
-            try
-            {
-                await js.InvokeVoidAsync("localStorage.setItem", key, json);
-            }
-            catch (JSException ex2)
-            {
-                logger.LogError("Failed to save '{key}' even after cleanup: {message}", key, ex2.Message);
-            }
+            logger.LogWarning("localStorage quota exceeded for key '{key}'. Evicting oldest sessions...", key);
+            await SetWithEvictionAsync(key, json);
         }
     }
 
     /// <summary>
-    /// Remove old session keys to free up localStorage space.
-    /// Keeps only the most recent session (the one being saved).
+    /// Quota exceeded: evict the OLDEST other session ONE AT A TIME and retry after each eviction,
+    /// stopping at the first success.
+    /// <para>
+    /// The old shape evicted EVERY other session before the first retry. That is destructive in
+    /// the case it cannot fix: a payload that alone exceeds the quota (a session with pasted
+    /// screenshots) fails again after the wipe, so the user lost all other sessions for nothing.
+    /// </para>
     /// </summary>
-    private async Task TryCleanupOldSessionsAsync(string keepKey)
+    private async Task SetWithEvictionAsync(string key, string json)
     {
+        List<string> candidates;
         try
         {
             var keys = await js.InvokeAsync<List<string>>("eval", "Object.keys(localStorage)");
-            var sessionKeys = keys
-                .Where(k => k.StartsWith("session_") && k != keepKey)
-                .OrderByDescending(k => k)
+            candidates = keys
+                .Where(k => k.StartsWith("session_") && k != key)
+                // Session ids embed their creation timestamp after the prefix, so an ordinal
+                // ascending sort is oldest-first.
+                .OrderBy(k => k, StringComparer.Ordinal)
                 .ToList();
-
-            // Remove all other sessions to free space
-            foreach (var k in sessionKeys)
-            {
-                await js.InvokeVoidAsync("localStorage.removeItem", k);
-                logger.LogInformation("Removed old session '{key}' during quota cleanup", k);
-            }
         }
         catch (Exception ex)
         {
             logger.LogError("Error during localStorage cleanup: {message}", ex.Message);
+            return;
         }
+
+        foreach (var old in candidates)
+        {
+            try
+            {
+                await js.InvokeVoidAsync("localStorage.removeItem", old);
+                logger.LogInformation("Removed old session '{key}' during quota cleanup", old);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError("Error removing old session '{key}': {message}", old, ex.Message);
+                return;
+            }
+
+            try
+            {
+                await js.InvokeVoidAsync("localStorage.setItem", key, json);
+                return;
+            }
+            catch (JSException ex) when (ex.Message.Contains("quota", StringComparison.OrdinalIgnoreCase))
+            {
+                // Still no room — evict the next oldest and try again.
+            }
+            catch (JSException ex)
+            {
+                logger.LogError("Failed to save '{key}' after cleanup: {message}", key, ex.Message);
+                return;
+            }
+        }
+
+        logger.LogError("Failed to save '{key}': quota exceeded even after evicting every other session", key);
     }
 
     public async Task<T?> TryGetItemAsync<T>(string key)

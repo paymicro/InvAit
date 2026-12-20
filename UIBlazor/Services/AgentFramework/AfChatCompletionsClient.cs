@@ -307,6 +307,9 @@ internal sealed class AfChatCompletionsClient(ConnectionProfile profile, HttpCli
     /// ChatMessage → wire-сообщения Chat Completions. TextReasoningContent НЕ отправляется обратно
     /// (reasoning не ресентится — легаси-парити); assistant + FunctionCallContent → tool_calls;
     /// role tool + FunctionResultContent → {role:tool, tool_call_id, content}.
+    /// Сообщение с DataContent (картинки пользователя) сериализует content как МАССИВ частей
+    /// [{type:text},{type:image_url,data-URL}] — остальные сообщения остаются plain-строкой
+    /// (байт-в-байт как раньше, prompt-cache parity).
     /// </summary>
     private static List<Dictionary<string, object>> ConvertMessages(IEnumerable<ChatMessage> messages)
     {
@@ -368,6 +371,32 @@ internal sealed class AfChatCompletionsClient(ConnectionProfile profile, HttpCli
                 {
                     wire["content"] = text;
                 }
+            }
+            else if (message.Contents.OfType<DataContent>().Any())
+            {
+                // Картинки (реально только user): content становится массивом частей —
+                // text-часть только при непустом тексте, затем image_url с data-URL на каждую
+                // картинку. Base64 пересобирается из байтов DataContent, media type — из MediaType.
+                var parts = new List<object>();
+                if (text.Length > 0)
+                {
+                    parts.Add(new { type = "text", text });
+                }
+
+                foreach (var dataContent in message.Contents.OfType<DataContent>())
+                {
+                    parts.Add(new
+                    {
+                        type = "image_url",
+                        image_url = new
+                        {
+                            // Span-перегрузка: без копии 2 МБ на картинку на каждом запросе
+                            url = $"data:{dataContent.MediaType};base64,{Convert.ToBase64String(dataContent.Data.Span)}"
+                        }
+                    });
+                }
+
+                wire["content"] = parts;
             }
             else
             {

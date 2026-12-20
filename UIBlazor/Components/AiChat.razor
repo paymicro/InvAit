@@ -83,7 +83,7 @@
     <!-- Chat Input -->
     <AiChatInput
         IsLoading="IsLoading"
-        SendMessage="SendMessageAsync"
+        SendMessage="@(m => SendMessageAsync(m.Text, m.Images))"
         Cancel="CancelResponseAsync"
         CommandTriggered="HandleCommandAsync"
         OnCompressRequested="CompressFromPlaqueAsync">
