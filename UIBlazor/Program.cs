@@ -12,6 +12,7 @@ builder.Services
     .AddRadzenComponents()
     .AddScoped<IChatService, ChatService>()
     .AddScoped<ILocalStorageService, LocalStorageService>()
+    .AddScoped<ISessionStore, SessionStore>()
     .AddScoped<IMcpSettingsProvider, McpSettingsProvider>()
     .AddScoped<IProfileManager, ProfileService>()
     .AddScoped<ICommonSettingsProvider, CommonSettingsProvider>()

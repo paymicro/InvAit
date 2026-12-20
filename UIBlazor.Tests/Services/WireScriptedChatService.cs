@@ -171,10 +171,13 @@ internal sealed class WireScriptedChatService : IDisposable
         settings.SetupGet(s => s.Current).Returns(new CommonOptions());
 
         var localStorage = new Mock<ILocalStorageService>();
-        localStorage
-            .Setup(ls => ls.SetItemAsync(It.IsAny<string>(), It.IsAny<ConversationSession>()))
-            .Returns(Task.CompletedTask);
         localStorage.Setup(ls => ls.GetAllKeysAsync()).ReturnsAsync([]);
+
+        var sessionStore = new Mock<ISessionStore>();
+        sessionStore
+            .Setup(s => s.SaveAsync(It.IsAny<string>(), It.IsAny<string>()))
+            .ReturnsAsync(true);
+        sessionStore.Setup(s => s.ListIdsAsync()).ReturnsAsync([]);
 
         var promptBuilder = new Mock<ISystemPromptBuilder>();
         promptBuilder
@@ -191,6 +194,7 @@ internal sealed class WireScriptedChatService : IDisposable
             profileManager.Object,
             promptBuilder.Object,
             localStorage.Object,
+            sessionStore.Object,
             NullLogger<IChatService>.Instance,
             toolManager.Object,
             Mock.Of<IContentFilter>(),

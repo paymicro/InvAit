@@ -119,9 +119,26 @@ public class VsBridge : IVsBridge, IDisposable
     /// </para>
     /// </summary>
     internal static TimeSpan ComputeWait(string action, int settingMs)
-        => action == BasicEnum.McpCallTool
-            ? ToolTimeout.ClientWait(settingMs, ToolTimeout.McpHostGraceMs, ToolTimeout.DefaultMcpCallMs)
-            : ToolTimeout.ClientWait(settingMs);
+        => action switch
+        {
+            BasicEnum.McpCallTool =>
+                ToolTimeout.ClientWait(settingMs, ToolTimeout.McpHostGraceMs, ToolTimeout.DefaultMcpCallMs),
+            // Файловые операции над сессиями — не инструменты: настройка ToolTimeoutMs про них
+            // ничего не знает, и наследовать её (до 10 минут, а в DEBUG до 30) значило бы прятать
+            // зависший диск. Но и мгновенный таймаут неверен: сессия со скриншотами — мегабайты.
+            _ when IsSessionFileAction(action) =>
+                TimeSpan.FromMilliseconds(ToolTimeout.SessionFileMs),
+            _ => ToolTimeout.ClientWait(settingMs)
+        };
+
+    /// <summary>
+    /// Файловая операция над сессией. Отдельным предикатом, потому что от него зависит не
+    /// только <see cref="ComputeWait"/>: DEBUG-оверрайд таймаута тоже обязан её пропускать —
+    /// иначе в отладочной сборке 30-секундный лимит превращается в 30 минут и комментарий
+    /// «прятать зависший диск» становится ложью.
+    /// </summary>
+    internal static bool IsSessionFileAction(string action)
+        => action is BasicEnum.SessionSave or BasicEnum.SessionLoad or BasicEnum.SessionDelete or BasicEnum.SessionList;
 
     private async Task<VsResponse> SendRequestAsync(VsRequest request, CancellationToken cancellationToken)
     {
@@ -140,7 +157,11 @@ public class VsBridge : IVsBridge, IDisposable
             // Дебаг не быстрый, но не бесконечный: сутки тишины выглядели в UI ровно как
             // «приложение повисло» — отличить «тулза думает» от «мост мёртв» невозможно.
             // 30 минут всё ещё хватает на отладку VS с точкой останова.
-            timeOut = TimeSpan.FromMinutes(30);
+            //
+            // Файловые операции над сессиями — ИСКЛЮЧЕНИЕ: отладчик их не замедляет, а 30 минут
+            // ожидания записи локального файла — это уже не отладка, а сокрытие ошибки.
+            if (!IsSessionFileAction(request.Action))
+                timeOut = TimeSpan.FromMinutes(30);
 #endif
 
             // Отправляем запрос

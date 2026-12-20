@@ -106,7 +106,7 @@ Skills: `*SKILL.md` with YAML frontmatter. Local `{solutionDir}/**/skills/**` (p
 
 ## Sessions
 
-`localStorage`, max 5 recent. Compression when tokens exceed threshold. Retry: exponential backoff (2s→5s→10s→20s).
+One JSON file per session in `%LOCALAPPDATA%\InvAitChatWebView2\sessions` (the WebView2 profile root, shared by the VS and VS Code hosts), max 5 recent. Files, not `localStorage`: its ~5 MB quota is one key per session and a session with screenshots hit it. Reached through four `VsRequest` actions (`session_save`/`session_load`/`session_delete`/`session_list`), not through MCP. Legacy `session_*` keys in `localStorage` are migrated once, key deleted only after the file write succeeded. Compression when tokens exceed threshold. Retry: exponential backoff (2s→5s→10s→20s). See [docs/dev/session-storage.md](docs/dev/session-storage.md).
 
 ## Development
 

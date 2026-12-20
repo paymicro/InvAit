@@ -8,6 +8,7 @@ import { resolveTimeoutMs, MIN_MCP_TIMER_MS } from './toolHandlers/timeout';
 import { McpClientRegistry } from './mcpClientRegistry';
 import { invalidateContextCache } from './contextPublisher';
 import { log, logError } from './logger';
+import { saveSession, loadSession, deleteSession, listSessions } from './toolHandlers/sessionStore';
 
 const mcpRegistry = new McpClientRegistry((msg: string) => log('[mcp] ' + msg));
 
@@ -402,6 +403,32 @@ export async function handleVsRequest(
         return;
     }
 
+    // session_* — file-based session storage (see toolHandlers/sessionStore.ts).
+    // The payload shapes differ on purpose: save carries a JSON object, load/delete carry the bare
+    // id (it is not JSON), list carries nothing.
+    if (message.action === 'session_save') {
+        sendSessionResponse(panel, message.correlationId, () => {
+            const params = message.payload ? JSON.parse(message.payload) : {};
+            return saveSession(params);
+        });
+        return;
+    }
+
+    if (message.action === 'session_load') {
+        sendSessionResponse(panel, message.correlationId, () => loadSession(message.payload));
+        return;
+    }
+
+    if (message.action === 'session_delete') {
+        sendSessionResponse(panel, message.correlationId, () => deleteSession(message.payload));
+        return;
+    }
+
+    if (message.action === 'session_list') {
+        sendSessionResponse(panel, message.correlationId, () => listSessions());
+        return;
+    }
+
     // All other tools — delegate to toolHandlers
     try {
         const result: ToolResult = dispatchTool(message.action, message.payload, workspaceRoot);
@@ -425,6 +452,27 @@ let onUiReady: ((workspaceRoot: string) => void) | null = null;
 
 export function setOnUiReady(callback: (workspaceRoot: string) => void): void {
     onUiReady = callback;
+}
+
+/**
+ * Runs a session-storage handler and ALWAYS answers.
+ *
+ * A throw escaping `handleVsRequest` is an unhandled rejection: the caller
+ * (`webviewMessageHandler.ts`) does not await it, so no `VsResponse` is ever sent and the UI
+ * waits for the full timeout instead of seeing the reason. The C# host wraps its whole switch
+ * for the same reason.
+ */
+function sendSessionResponse(
+    panel: vscode.WebviewPanel,
+    correlationId: string,
+    run: () => ToolResult
+): void {
+    try {
+        const result = run();
+        sendResponse(panel, correlationId, result.success, result.success ? result.payload : (result.error ?? result.payload));
+    } catch (e: any) {
+        sendResponse(panel, correlationId, false, e?.message ?? String(e));
+    }
 }
 
 function sendResponse(

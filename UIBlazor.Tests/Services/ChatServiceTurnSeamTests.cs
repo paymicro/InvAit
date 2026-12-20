@@ -153,6 +153,7 @@ public class ChatServiceTurnSeamTests
                 profileManager.Object,
                 _promptBuilder.Object,
                 new Mock<ILocalStorageService>().Object,
+                new Mock<ISessionStore>().Object,
                 new Mock<ILogger<IChatService>>().Object,
                 _toolManager.Object,
                 new Mock<IContentFilter>().Object,

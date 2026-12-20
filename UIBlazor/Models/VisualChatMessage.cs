@@ -200,7 +200,7 @@ public class VisualChatMessage
     /// Creates a user message (chat input, sub-agent task, restored after compression).
     /// Опциональные изображения прикладываются к сообщению (вставка из буфера обмена).
     /// Пустой список нормализуется в null: поле ввода всегда отдаёт List (не null), и без
-    /// этой нормализации каждое текстовое сообщение писало бы "Images":[] в localStorage
+    /// этой нормализации каждое текстовое сообщение писало бы "Images":[] в файл сессии
     /// (WhenWritingNull не срабатывает на пустой список) и несло бы пустой список в wire.
     /// </summary>
     public static VisualChatMessage CreateUser(string content, bool isExpanded = true, IReadOnlyList<ChatImage>? images = null) => new()

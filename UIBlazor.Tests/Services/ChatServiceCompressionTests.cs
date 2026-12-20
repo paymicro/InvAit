@@ -14,6 +14,7 @@ public class ChatServiceCompressionTests
 {
     private readonly Mock<IProfileManager> _profileManagerMock = new();
     private readonly Mock<ILocalStorageService> _localStorageMock = new();
+    private readonly Mock<ISessionStore> _sessionStoreMock = new();
     private readonly Mock<ICommonSettingsProvider> _commonSettingsProvider = new();
 
     public ChatServiceCompressionTests()
@@ -33,9 +34,10 @@ public class ChatServiceCompressionTests
             TokensToCompress = 1000
         });
         _localStorageMock.Setup(ls => ls.GetAllKeysAsync()).ReturnsAsync([]);
-        _localStorageMock
-            .Setup(ls => ls.SetItemAsync(It.IsAny<string>(), It.IsAny<ConversationSession>()))
-            .Returns(Task.CompletedTask);
+        _sessionStoreMock.Setup(s => s.ListIdsAsync()).ReturnsAsync([]);
+        _sessionStoreMock
+            .Setup(s => s.SaveAsync(It.IsAny<string>(), It.IsAny<string>()))
+            .ReturnsAsync(true);
         _commonSettingsProvider.Setup(s => s.Current).Returns(new CommonOptions());
     }
 
@@ -53,6 +55,7 @@ public class ChatServiceCompressionTests
             _profileManagerMock.Object,
             Mock.Of<ISystemPromptBuilder>(),
             _localStorageMock.Object,
+            _sessionStoreMock.Object,
             new LoggerMock<IChatService>(),
             toolManagerMock.Object,
             Mock.Of<IContentFilter>(),

@@ -92,6 +92,22 @@ public class LocalStorageService(IJSRuntime js, ILogger<LocalStorageService> log
         }
     }
 
+    public async Task<StorageRawItem> TryGetRawItemAsync(string key)
+    {
+        try
+        {
+            var value = await js.InvokeAsync<string?>("localStorage.getItem", key);
+            return string.IsNullOrEmpty(value) ? StorageRawItem.Absent() : StorageRawItem.Ok(value);
+        }
+        catch (Exception ex)
+        {
+            // Не Absent: «прочитать не удалось» — это НЕ «ключа нет». Миграция по этому ответу
+            // ключ не удаляет, иначе один сбой interop стоил бы пользователю сессии.
+            logger.LogError("Error getting item '{key}': {message}", key, ex.Message);
+            return StorageRawItem.Error();
+        }
+    }
+
     public async Task RemoveItemAsync(string key)
         => await js.InvokeAsync<string?>("localStorage.removeItem", key);
 

@@ -95,6 +95,21 @@ public class VsBridgeTests
             wait);
     }
 
+    [Theory]
+    [InlineData(BasicEnum.SessionSave)]
+    [InlineData(BasicEnum.SessionLoad)]
+    [InlineData(BasicEnum.SessionDelete)]
+    [InlineData(BasicEnum.SessionList)]
+    public void ComputeWait_SessionFileActions_IgnoreTheToolTimeoutSetting(string action)
+    {
+        // Файловые операции над сессиями — не инструменты: настройка ToolTimeoutMs про них ничего
+        // не знает. Наследовать её (до 10 минут, а в DEBUG до 30) значило бы прятать зависший
+        // диск; мгновенный таймаут тоже неверен — сессия со скриншотами это мегабайты JSON.
+        var wait = VsBridge.ComputeWait(action, settingMs: 1_800_000);
+
+        Assert.Equal(TimeSpan.FromMilliseconds(ToolTimeout.SessionFileMs), wait);
+    }
+
     [Fact]
     public void ComputeWait_MaxIntSetting_SaturatesInsteadOfGoingNegative()
     {

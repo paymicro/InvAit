@@ -58,6 +58,13 @@ public class ToolExecutor
                 BuiltInToolEnum.GitDiff => await GitDiffAsync(JsonUtils.DeserializeParameters(vsRequest.Payload)),
                 BasicEnum.OpenFile => await OpenFileInEditorAsync(vsRequest.Payload),
                 BasicEnum.OpenFolder => await OpenFolderInExplorerAsync(vsRequest.Payload),
+                // Session storage (files, not localStorage — see SessionFileProtocol).
+                // Task.Run: сессия со скриншотами — мегабайты JSON, а HandleWebMessageAsync
+                // выполняется на UI-потоке VS. Синхронная запись здесь заморозила бы IDE.
+                BasicEnum.SessionSave => await Task.Run(() => SaveSessionFile(vsRequest.Payload)),
+                BasicEnum.SessionLoad => await Task.Run(() => LoadSessionFile(vsRequest.Payload)),
+                BasicEnum.SessionDelete => await Task.Run(() => DeleteSessionFile(vsRequest.Payload)),
+                BasicEnum.SessionList => await Task.Run(ListSessionFiles),
                 BasicEnum.GetSkillsMetadata => await GetSkillsMetadataAsync(),
                 BasicEnum.ReadSkillContent => await ReadSkillContentAsync(JsonUtils.DeserializeParameters(vsRequest.Payload)),
                 BasicEnum.GetRules => await GetRulesAsync(),
@@ -1512,6 +1519,51 @@ public class ToolExecutor
         }
 
         return await SendToMcpHostAsync(McpHostMethods.StopAll, null, TimeSpan.FromSeconds(30));
+    }
+
+    /// <summary>
+    /// Файловое хранилище сессий. Логики здесь нет — она в <see cref="SessionFileStore"/> (ToolCore),
+    /// потому что в InvAit её нечем покрыть тестами. Хост только разбирает payload и упаковывает
+    /// результат в <see cref="VsResponse"/>.
+    /// </summary>
+    private static readonly SessionFileStore _sessionStore = new();
+
+    /// <summary>Payload: <c>{"id":"session_...","json":"..."}</c>.</summary>
+    private static VsResponse SaveSessionFile(string? payload)
+    {
+        var args = JsonUtils.DeserializeParameters(payload ?? string.Empty);
+        var id = args.GetString("id");
+        var json = args.GetString("json");
+
+        if (string.IsNullOrEmpty(id))
+            return new VsResponse { Success = false, Payload = "Session id is required." };
+
+        if (json is null)
+            return new VsResponse { Success = false, Payload = "Session content is missing." };
+
+        var result = _sessionStore.Save(id, json);
+        return new VsResponse { Success = result.Success, Payload = result.Payload };
+    }
+
+    /// <summary>Payload: сам идентификатор сессии.</summary>
+    private static VsResponse LoadSessionFile(string? payload)
+    {
+        var result = _sessionStore.Load(payload?.Trim() ?? string.Empty);
+        return new VsResponse { Success = result.Success, Payload = result.Payload };
+    }
+
+    /// <summary>Payload: сам идентификатор сессии.</summary>
+    private static VsResponse DeleteSessionFile(string? payload)
+    {
+        var result = _sessionStore.Delete(payload?.Trim() ?? string.Empty);
+        return new VsResponse { Success = result.Success, Payload = result.Payload };
+    }
+
+    /// <summary>Ответ — JSON-массив идентификаторов (пустой массив, когда сессий нет).</summary>
+    private static VsResponse ListSessionFiles()
+    {
+        var ids = _sessionStore.ListIds();
+        return new VsResponse { Success = true, Payload = JsonSerializer.Serialize(ids) };
     }
 
     private static string GetMcpSettingsPath()

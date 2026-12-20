@@ -111,10 +111,13 @@ internal sealed class ScriptedChatService : IDisposable
         }
 
         var localStorage = new Mock<ILocalStorageService>();
-        localStorage
-            .Setup(ls => ls.SetItemAsync(It.IsAny<string>(), It.IsAny<ConversationSession>()))
-            .Returns(Task.CompletedTask);
         localStorage.Setup(ls => ls.GetAllKeysAsync()).ReturnsAsync([]);
+
+        var sessionStore = new Mock<ISessionStore>();
+        sessionStore
+            .Setup(s => s.SaveAsync(It.IsAny<string>(), It.IsAny<string>()))
+            .ReturnsAsync(true);
+        sessionStore.Setup(s => s.ListIdsAsync()).ReturnsAsync([]);
 
         var promptBuilder = new Mock<ISystemPromptBuilder>();
         promptBuilder
@@ -134,6 +137,7 @@ internal sealed class ScriptedChatService : IDisposable
             profileManager,
             promptBuilder.Object,
             localStorage.Object,
+            sessionStore.Object,
             NullLogger<IChatService>.Instance,
             toolManager.Object,
             contentFilter ?? Mock.Of<IContentFilter>(),

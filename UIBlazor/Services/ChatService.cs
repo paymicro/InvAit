@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
+using System.Text.Encodings.Web;
 
 namespace UIBlazor.Services;
 
@@ -11,6 +12,7 @@ public class ChatService(
     IProfileManager profileManager,
     ISystemPromptBuilder systemPromptBuilder,
     ILocalStorageService localStorage,
+    ISessionStore sessionStore,
     ILogger<IChatService> logger,
     IToolManager toolManager,
     IContentFilter contentFilter,
@@ -111,7 +113,7 @@ public class ChatService(
     //
     // Guarantees:
     //  - burst coalescing: many mutations within AutosaveDelay produce ONE write;
-    //  - writes are serialized (localStorage interop must not interleave);
+    //  - writes are serialized (host interop must not interleave);
     //  - a failed write is logged and retried by the next mutation/explicit flush;
     //  - SaveSessionAsync() flushes immediately (explicit "persist now" hook).
 
@@ -153,25 +155,20 @@ public class ChatService(
 
     private void OnSessionChanged(ConversationSession session)
     {
-        CancellationToken token;
+        // A real mutation starts a fresh retry budget: the user's action is a new attempt.
         lock (_autosaveSync)
-        {
-            _dirtySessions.Add(session);
-            _autosaveDebounce?.Cancel();
-            _autosaveDebounce?.Dispose();
-            _autosaveDebounce = new CancellationTokenSource();
-            token = _autosaveDebounce.Token;
-        }
+            _saveFailureStreak = 0;
 
-        _ = AutosaveAfterDelayAsync(token);
+        ScheduleAutosaveAfter(session, AutosaveDelay);
     }
 
-    private async Task AutosaveAfterDelayAsync(CancellationToken cancellationToken)
+    private async Task AutosaveAfterDelayAsync(CancellationToken cancellationToken, TimeSpan? delay = null)
     {
+        var wait = delay ?? AutosaveDelay;
         try
         {
-            if (AutosaveDelay > TimeSpan.Zero)
-                await Task.Delay(AutosaveDelay, cancellationToken).ConfigureAwait(false);
+            if (wait > TimeSpan.Zero)
+                await Task.Delay(wait, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -577,14 +574,36 @@ public class ChatService(
             if (string.IsNullOrEmpty(session.Id))
                 return;
 
-            await localStorage.SetItemAsync(session.Id, session).ConfigureAwait(false);
+            // Удалённая сессия не воскресает: SaveSessionAsync мог снять её в локальный
+            // pending ДО удаления, и запись прошла бы ПОСЛЕ него. Проверка — ПОД гейтом,
+            // то есть после того, как удаление уже отработало.
+            lock (_autosaveSync)
+            {
+                if (_deletedIds.Contains(session.Id))
+                    return;
+            }
+
+            // Сериализация — здесь и только здесь: хранилище кладёт в файл ГОТОВУЮ строку и не
+            // знает про ConversationSession, поэтому формат файла и формат сессии не разойдутся.
+            var json = JsonSerializer.Serialize(session, _sessionJsonOptions);
+            if (!await sessionStore.SaveAsync(session.Id, json).ConfigureAwait(false))
+            {
+                // Keep the session dirty AND re-arm the pump: the debounce was already cancelled
+                // by the flush that led here, so without a new timer a transient failure (disk
+                // busy, file locked by the other host) would wait for the next user action.
+                ScheduleRetry(session);
+                return;
+            }
+
+            lock (_autosaveSync)
+                _saveFailureStreak = 0;
+
             UpdateSessionCache(session);
         }
         catch (Exception ex)
         {
-            // Keep the session dirty so the next mutation or explicit flush retries.
-            lock (_autosaveSync)
-                _dirtySessions.Add(session);
+            // Keep the session dirty and re-arm the pump — see the refusal branch above.
+            ScheduleRetry(session);
             logger.LogError("Failed to save session {id}: {message}", session.Id, ex.Message);
         }
         finally
@@ -593,12 +612,82 @@ public class ChatService(
         }
     }
 
+    /// <summary>
+    /// Marks the session dirty and schedules another write through the one autosave pump.
+    /// Used when a write FAILED: the debounce that led to it is already cancelled, so the retry
+    /// needs a new timer rather than only a dirty flag.
+    /// <para>
+    /// Bounded and backed off: a permanently broken storage (read-only disk, host gone) must not
+    /// turn the pump into a 750 ms busy loop. After <see cref="MaxSaveRetries"/> consecutive
+    /// failures the session simply stays dirty and waits for the next mutation or explicit flush.
+    /// </para>
+    /// </summary>
+    private void ScheduleRetry(ConversationSession session)
+    {
+        int streak;
+        lock (_autosaveSync)
+            streak = ++_saveFailureStreak;
+
+        if (streak > MaxSaveRetries)
+        {
+            // Сессия ОСТАЁТСЯ dirty: иначе отложенная запись потерялась бы молча (например,
+            // сессия без сообщений, где сменили только режим — HasPendingWork смотрит на dirty).
+            lock (_autosaveSync)
+                _dirtySessions.Add(session);
+
+            logger.LogError("Giving up on the automatic retry after {count} failed writes for session {id}; it stays dirty.", streak, session.Id);
+            return;
+        }
+
+        // 750 ms, 1.5 s, 3 s, 6 s, 12 s — a transient lock clears long before the cap.
+        // База — фиксированная константа, а не AutosaveDelay: в тестах он Zero, и бэкофф
+        // выродился бы в пять ретраев подряд без задержки.
+        var delay = TimeSpan.FromMilliseconds(RetryBaseDelayMs * Math.Pow(2, streak - 1));
+        ScheduleAutosaveAfter(session, delay);
+    }
+
+    /// <summary>How many consecutive failed writes are retried automatically before waiting for a mutation.</summary>
+    private const int MaxSaveRetries = 5;
+
+    /// <summary>База экспоненциального бэкоффа ретраев записи, мс (750 → 1.5 с → 3 с → 6 с → 12 с).</summary>
+    private const double RetryBaseDelayMs = 750;
+
+    /// <summary>Consecutive failed writes; reset by a successful one.</summary>
+    private int _saveFailureStreak;
+
+    /// <summary>
+    /// Идентификаторы удалённых сессий. Запись в файл для такого id — no-op: иначе сессия,
+    /// снятая в pending до удаления, воскресла бы после него. Живёт на жизнь сервиса: id
+    /// уникален (в нём guid), так что повторное использование того же id невозможно.
+    /// </summary>
+    private readonly HashSet<string> _deletedIds = [];
+
+    /// <summary>Marks the session dirty and schedules one write after <paramref name="delay"/>.</summary>
+    private void ScheduleAutosaveAfter(ConversationSession session, TimeSpan delay)
+    {
+        CancellationToken token;
+        lock (_autosaveSync)
+        {
+            _dirtySessions.Add(session);
+            _autosaveDebounce?.Cancel();
+            _autosaveDebounce?.Dispose();
+            _autosaveDebounce = new CancellationTokenSource();
+            token = _autosaveDebounce.Token;
+        }
+
+        _ = AutosaveAfterDelayAsync(token, delay);
+    }
+
     private void UpdateSessionCache(ConversationSession session)
     {
         if (_recentSessionsCache == null) return;
 
+        // Пустую сессию листинг удаляет — в кэш её тоже не добавляем, иначе пикер покажет
+        // строку, которой через мгновение не будет.
+        if (session.GetMessageCount() == 0) return;
+
         var existing = _recentSessionsCache.FirstOrDefault(s => s.Id == session.Id);
-        var preview = TruncatePreview(FirstUserMessage(session) ?? string.Empty);
+        var preview = BuildPreview(session);
 
         if (existing != null)
         {
@@ -616,9 +705,28 @@ public class ChatService(
         }
     }
 
-    /// <summary>Content of the first user message, or null when the session has none.</summary>
-    private static string? FirstUserMessage(ConversationSession session)
-        => session.GetMessagesSnapshot().FirstOrDefault(m => m.Role == ChatMessageRole.User)?.Content;
+    /// <summary>
+    /// Превью сессии для списка и для кэша — ОДИН расчёт на оба пути: иначе сохранение
+    /// перетирало бы превью, которое только что дал листинг.
+    /// <para>
+    /// Первое user-сообщение с текстом, иначе первое сообщение любой роли с текстом
+    /// (сессия после компрессии начинается с assistant-сводки, а своё первое сообщение
+    /// пользователь мог удалить). Technical-заметки пропускаются: они не часть переписки.
+    /// Пустая строка — только если текста нет нигде (например, сообщение из одних картинок).
+    /// </para>
+    /// </summary>
+    private static string BuildPreview(ConversationSession session)
+    {
+        var messages = session.GetMessagesSnapshot();
+        if (messages.Count == 0)
+            return string.Empty;
+
+        var user = messages.FirstOrDefault(m => m.Role == ChatMessageRole.User && !m.IsTechnical && !string.IsNullOrWhiteSpace(m.Content));
+        var any = messages.FirstOrDefault(m => !m.IsTechnical && !string.IsNullOrWhiteSpace(m.Content));
+        var text = user?.Content ?? any?.Content;
+
+        return TruncatePreview(text ?? string.Empty);
+    }
 
     /// <summary>Truncates a session preview to 40 chars.</summary>
     private static string TruncatePreview(string content)
@@ -690,23 +798,66 @@ public class ChatService(
     private const int _maxSessions = 5;
     private List<SessionSummary>? _recentSessionsCache;
 
+    /// <summary>
+    /// Опции сериализации файла сессии. Формат остаётся дефолтным (PascalCase), меняется только
+    /// экранирование: <see cref="JavaScriptEncoder.UnsafeRelaxedJsonEscaping"/> пишет кириллицу
+    /// как есть, а не <c>\uXXXX</c>. Дефолтный энкодер экранирует весь non-ASCII, и русский текст
+    /// в файле сессии становился нечитаемым — ни глазами, ни в diff.
+    /// <para>
+    /// Relaxed-энкодер не экранирует HTML-чувствительные символы (<c>&lt;</c>, <c>&gt;</c>, <c>&amp;</c>).
+    /// Здесь это безопасно: файл читает JSON-парсер, а не браузер, и в HTML он не встраивается.
+    /// </para>
+    /// </summary>
+    private static readonly JsonSerializerOptions _sessionJsonOptions = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
     public async Task<List<SessionSummary>> GetRecentSessionsAsync(int count)
     {
         if (_recentSessionsCache != null)
             return [.. _recentSessionsCache.Take(count)];
+
+        await MigrateLegacySessionsAsync().ConfigureAwait(false);
 
         var sessionIds = await GetAllSessionIdsAsync();
         var summaries = new List<SessionSummary>();
 
         foreach (var id in sessionIds)
         {
-            var session = await localStorage.TryGetItemAsync<ConversationSession>(id);
-            var firstMessage = session is null ? null : FirstUserMessage(session);
+            var read = await TryLoadSessionAsync(id);
+            var session = read.Session;
 
-            if (session == null || firstMessage == null)
+            if (session == null)
             {
-                await localStorage.RemoveItemAsync(id);
-                logger.LogError("Invalid session {id} is removed", id);
+                // Удаляем только то, чего действительно нет (или что не разбирается):
+                // файл, который не прочитался, ещё жив и его нельзя терять.
+                if (!read.ReadFailed)
+                {
+                    await sessionStore.DeleteAsync(id);
+
+                    if (read.NotFound)
+                        logger.LogInformation("Session {id} is gone; removed from the list", id);
+                    else
+                        logger.LogError("Invalid session {id} is removed", id);
+                }
+                else
+                {
+                    logger.LogWarning("Session {id} could not be read; kept in storage", id);
+                }
+
+                continue;
+            }
+
+            // Пустая сессия (ни одного сообщения) — мусор: её создали и не использовали.
+            // Условие именно «нет сообщений», а НЕ «нет user-сообщения»: второе снесло
+            // пользователю историю — компрессия сворачивает начало переписки в сводку
+            // (assistant), а своё первое сообщение можно удалить, и сессия при этом жива
+            // и содержит работу.
+            if (session.GetMessageCount() == 0)
+            {
+                await sessionStore.DeleteAsync(id);
+                logger.LogInformation("Empty session {id} is removed", id);
                 continue;
             }
 
@@ -714,7 +865,9 @@ public class ChatService(
             {
                 Id = id,
                 CreatedAt = session.CreatedAt,
-                FirstUserMessage = TruncatePreview(firstMessage)
+                // Тот же расчёт, что и в UpdateSessionCache: иначе сохранение перетирало бы
+                // превью, которое только что дал листинг.
+                FirstUserMessage = BuildPreview(session)
             });
         }
 
@@ -752,16 +905,66 @@ public class ChatService(
         }
     }
 
-    /// <summary>Loads a session from storage and assigns its stored id, or null when not found.</summary>
-    private async Task<ConversationSession?> TryLoadSessionAsync(string id)
+    /// <summary>
+    /// Loads a session from storage and assigns its stored id, or null when it cannot be loaded.
+    /// <para>
+    /// <see cref="SessionRead.ReadFailed"/> distinguishes «the file is not there» from «it could not
+    /// be read»: the caller deletes a session ONLY in the first case. A file held by the other
+    /// host (VS and VS Code write the same folder) or an IO failure must not cost the user their
+    /// history.
+    /// </para>
+    /// </summary>
+    private async Task<SessionRead> TryLoadSessionAsync(string id)
     {
-        var session = await localStorage.TryGetItemAsync<ConversationSession>(id);
+        var loaded = await sessionStore.LoadAsync(id);
+
+        // Единственный случай, когда файл НЕЛЬЗЯ трогать: прочитать не удалось. Файл может быть
+        // занят другим хостом (VS и VS Code пишут одну папку) или временно нечитаем — удалять
+        // его за это значило бы стоить пользователю истории. Отсутствующий ответ хранилища —
+        // тоже «не знаем», а не «сессии нет».
+        if (loaded is null || loaded.Status == SessionLoadStatus.Error)
+            return new SessionRead(null, ReadFailed: true);
+
+        // Файла нет — штатный исход (другой хост удалил, пользователь почистил папку),
+        // а не поломка: логируется уровнем Information, а не Error.
+        if (loaded.Status == SessionLoadStatus.NotFound)
+            return new SessionRead(null, ReadFailed: false, NotFound: true);
+
+        if (string.IsNullOrEmpty(loaded.Json))
+            return new SessionRead(null, ReadFailed: false);
+
+        ConversationSession? session;
+        try
+        {
+            session = JsonSerializer.Deserialize<ConversationSession>(loaded.Json!);
+        }
+        catch (JsonException ex)
+        {
+            // Битый файл — это не повод падать: сессия просто не загрузится, а остальные живы.
+            // Чинить его нечем, а в списке он только мешает — считаем отсутствующей.
+            logger.LogError("Failed to parse session {id}: {message}", id, ex.Message);
+            return new SessionRead(null, ReadFailed: false);
+        }
+
         if (session == null)
-            return null;
+            return new SessionRead(null, ReadFailed: false);
 
         session.Id = id;
-        return session;
+        return new SessionRead(session, ReadFailed: false);
     }
+
+    /// <summary>
+    /// Результат <see cref="TryLoadSessionAsync"/>.
+    /// <para>
+    /// <see cref="ReadFailed"/> — единственная причина НЕ удалять запись: файл существует, но
+    /// прочитать его не удалось. Отсутствующая, неразбираемая и пустая сессия удаляются.
+    /// </para>
+    /// <para>
+    /// <see cref="NotFound"/> отделяет «файла нет» от «файл есть, но не разобрался» — только
+    /// для уровня лога: первое — штатный исход, второе — поломка.
+    /// </para>
+    /// </summary>
+    private readonly record struct SessionRead(ConversationSession? Session, bool ReadFailed, bool NotFound = false);
 
     /// <summary>
     /// Makes the session with the given id the current one.
@@ -775,7 +978,11 @@ public class ChatService(
     /// </summary>
     public async Task LoadSessionAsync(string id)
     {
-        var loaded = await TryLoadSessionAsync(id);
+        // Идемпотентно и после первого прохода — один дешёвый вызов: без этого сессия, которую
+        // открывают из списка до первого GetRecentSessionsAsync, не нашлась бы в файлах.
+        await MigrateLegacySessionsAsync().ConfigureAwait(false);
+
+        var loaded = (await TryLoadSessionAsync(id)).Session;
         if (loaded is null)
             return;
 
@@ -793,10 +1000,10 @@ public class ChatService(
         Session = loaded;
 
         // Persist the cleanup OFF the load path. A synchronous SaveSessionCoreAsync here means a
-        // full re-serialisation plus localStorage.setItem of the whole session on the single WASM
-        // thread while the UI is still painting the freshly loaded history - that stall is part of
-        // what made the renderer unresponsive and get killed. The autosave pump coalesces the
-        // write with any follow-up mutation and performs it after the debounce instead.
+        // full re-serialisation plus a file write of the whole session on the single WASM thread
+        // while the UI is still painting the freshly loaded history - that stall is part of what
+        // made the renderer unresponsive and get killed. The autosave pump coalesces the write
+        // with any follow-up mutation and performs it after the debounce instead.
         if (purged > 0)
             ScheduleAutosave(loaded);
     }
@@ -833,18 +1040,204 @@ public class ChatService(
         }
 
         // A pending autosave must not resurrect the file we are deleting.
+        // Tombstone, а не только снятие с dirty: SaveSessionAsync мог уже снять сессию
+        // в локальный pending, и одного RemoveWhere недостаточно — запись из pending
+        // вернула бы файл. Проверка tombstone — в SaveSessionCoreAsync ПОД гейтом.
         lock (_autosaveSync)
+        {
             _dirtySessions.RemoveWhere(s => s.Id == id);
+            _deletedIds.Add(id);
+        }
 
-        await localStorage.RemoveItemAsync(id);
+        // Под тем же гейтом, что и запись: если SaveSessionCoreAsync для этого id уже в полёте
+        // (взял гейт и ждёт хост), удаление прошло бы ПЕРЕД его записью и файл вернулся бы.
+        await _saveGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            await sessionStore.DeleteAsync(id).ConfigureAwait(false);
+        }
+        finally
+        {
+            _saveGate.Release();
+        }
 
         _recentSessionsCache?.RemoveAll(s => s.Id == id);
     }
 
     private async Task<List<string>> GetAllSessionIdsAsync()
     {
-        return [.. (await localStorage.GetAllKeysAsync()).Where(k => k.StartsWith("session_"))];
+        // Список не получен — ведём себя как «сессий нет»: показать нечего, а удалять
+        // по неполному знанию нельзя (все удаления идут по конкретному id).
+        return await sessionStore.ListIdsAsync().ConfigureAwait(false) ?? [];
     }
+
+    /// <summary>
+    /// Одноразовый перенос сессий из localStorage в файлы.
+    /// <para>
+    /// Идемпотентна и БЕЗ флага: признак «миграция нужна» — это само наличие ключей
+    /// <c>session_*</c> в localStorage, а после успешного прохода их там нет. Ключ удаляется
+    /// ТОЛЬКО после успешной записи файла: сбой записи оставляет старую копию на месте, и
+    /// следующий запуск повторит попытку — данные не теряются ни в одном из исходов.
+    /// </para>
+    /// <para>
+    /// Переносятся БАЙТЫ (<see cref="ILocalStorageService.TryGetRawItemAsync"/>), а не модель:
+    /// десериализация + ре-сериализация потеряла бы поле, которого не знает текущая сборка.
+    /// </para>
+    /// </summary>
+    private async Task MigrateLegacySessionsAsync()
+    {
+        // Single-flight: список сессий и загрузка сессии могут стартовать одновременно (список
+        // рисуется на OnInitializedAsync, а пользователь уже кликает по строке). Два прохода
+        // подряд записали бы одни и те же файлы дважды и дважды удаляли бы ключи.
+        //
+        // Цикл, а не один await: если идущий проход НЕ довёл дело до конца (отказ записи,
+        // сбой хранилища), ожидающий обязан попробовать сам — иначе он вернётся как будто
+        // миграция состоялась, а его сессия так и останется в localStorage.
+        while (true)
+        {
+            TaskCompletionSource? running;
+            lock (_autosaveSync)
+            {
+                if (_legacyMigrationDone)
+                    return;
+
+                running = _legacyMigration;
+                if (running is null)
+                    _legacyMigration = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+
+            if (running is not null)
+            {
+                await running.Task.ConfigureAwait(false);
+                continue;
+            }
+
+            await RunLegacyMigrationAsync().ConfigureAwait(false);
+            return;
+        }
+    }
+
+    private async Task RunLegacyMigrationAsync()
+    {
+        TaskCompletionSource? gate;
+        lock (_autosaveSync)
+            gate = _legacyMigration;
+
+        try
+        {
+            await MigrateLegacySessionsCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_autosaveSync)
+            {
+                // Проход закончился (успехом или нет): следующий вызов либо увидит флаг и выйдет,
+                // либо начнёт заново — но никогда не примет завершённый проход за идущий.
+                _legacyMigration = null;
+            }
+
+            gate?.TrySetResult();
+        }
+    }
+
+    private async Task MigrateLegacySessionsCoreAsync()
+    {
+        try
+        {
+            // Только те ключи, которые хост примет как идентификатор сессии: ключ с чужим
+            // именем (например, с пробелом) не станет файлом ни при каких условиях, и звать
+            // ради него хост — только шуметь в логе отказом.
+            var legacyKeys = (await localStorage.GetAllKeysAsync())
+                .Where(SessionFileProtocol.IsValidId)
+                .ToList();
+
+            if (legacyKeys.Count == 0)
+            {
+                MarkLegacyMigrationDone();
+                return;
+            }
+
+            // Файлы, которые уже есть: их НЕЛЬЗЯ перезаписывать старыми байтами из ключа.
+            // Сценарий: проход 1 записал файл, но не успел удалить ключ (сбой или закрытие VS);
+            // пользователь открыл сессию и работал в ней — файл ушёл вперёд. Повторный проход
+            // без этой проверки вернул бы его к старому содержимому.
+            //
+            // Список НЕ ПОЛУЧЕН (null) — не то же самое, что «файлов нет»: переносить в этом
+            // состоянии нельзя, иначе отказ хоста открыл бы ту самую перезапись. Проход
+            // считается незавершённым и повторится.
+            var listed = await sessionStore.ListIdsAsync().ConfigureAwait(false);
+            if (listed is null)
+            {
+                logger.LogWarning("Legacy session migration skipped: the session list could not be read.");
+                return;
+            }
+
+            var existing = listed.ToHashSet(StringComparer.Ordinal);
+
+            var allMigrated = true;
+
+            foreach (var key in legacyKeys)
+            {
+                if (existing.Contains(key))
+                {
+                    // Файл уже есть и он новее ключа — переносить нечего, убираем только ключ.
+                    await localStorage.RemoveItemAsync(key);
+                    logger.LogInformation("Legacy session {id} already exists as a file; the stale key is removed.", key);
+                    continue;
+                }
+
+                var raw = await localStorage.TryGetRawItemAsync(key);
+                if (raw.Status == StorageRawItemStatus.Error)
+                {
+                    // Прочитать не удалось — НЕ «ключа нет». Удалить его здесь значило бы
+                    // потерять сессию из-за одного сбоя interop.
+                    allMigrated = false;
+                    logger.LogWarning("Legacy session {id} was not read; it stays in localStorage.", key);
+                    continue;
+                }
+
+                if (raw.Status == StorageRawItemStatus.Absent)
+                {
+                    // Ключ есть, а значения нет — переносить нечего, убираем пустышку.
+                    await localStorage.RemoveItemAsync(key);
+                    continue;
+                }
+
+                if (!await sessionStore.SaveAsync(key, raw.Value!).ConfigureAwait(false))
+                {
+                    allMigrated = false;
+                    logger.LogError("Legacy session {id} was not migrated: file write failed. It stays in localStorage.", key);
+                    continue;
+                }
+
+                await localStorage.RemoveItemAsync(key);
+                logger.LogInformation("Legacy session {id} migrated to a file.", key);
+            }
+
+            // Флаг ставится только когда ПЕРЕНОС ЗАВЕРШЁН ЦЕЛИКОМ: иначе следующий вызов
+            // повторит попытку, а не решит, что миграция уже была.
+            if (allMigrated)
+                MarkLegacyMigrationDone();
+        }
+        catch (Exception ex)
+        {
+            // Сбой не запоминается: следующая попытка должна случиться, а не ждать вечно
+            // уже упавшую задачу.
+            logger.LogWarning("Legacy session migration skipped: {message}", ex.Message);
+        }
+    }
+
+    private void MarkLegacyMigrationDone()
+    {
+        lock (_autosaveSync)
+            _legacyMigrationDone = true;
+    }
+
+    /// <summary>Миграция — одноразовая на жизнь сервиса; сбрасывается только при сбое.</summary>
+    private bool _legacyMigrationDone;
+
+    /// <summary>Идущий проход миграции (single-flight); null — прохода нет.</summary>
+    private TaskCompletionSource? _legacyMigration;
 
     private static string GenerateSessionId() => $"session_{DateTime.Now:s}_{Guid.NewGuid():N}";
 
@@ -852,12 +1245,15 @@ public class ChatService(
 
     public async Task LoadLastSessionOrGenerateNewAsync()
     {
+        // Первый вход в приложение — самое место для одноразового переноса старых сессий.
+        await MigrateLegacySessionsAsync().ConfigureAwait(false);
+
         // самая свежая сессия по времени создания, закодированному в id после префикса "session_"
         var lastSessionId = (await GetAllSessionIdsAsync())
             .OrderByDescending(ParseSessionCreatedAt)
             .FirstOrDefault();
 
-        Session = (lastSessionId is not null ? await TryLoadSessionAsync(lastSessionId) : null) ?? CreateNewSession();
+        Session = (lastSessionId is not null ? (await TryLoadSessionAsync(lastSessionId)).Session : null) ?? CreateNewSession();
     }
 
     private static DateTime ParseSessionCreatedAt(string id)

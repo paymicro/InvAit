@@ -357,7 +357,7 @@ public class SubAgentViewTests : BunitContext
 
         var cut = Render<SubAgentView>(parameters => parameters.Add(p => p.SubAgent, subAgent));
 
-        var badge = Assert.Single(cut.FindAll($"[title='{SharedResource.MaxExecutionTimePerSubAgent}']"));
+        var badge = Assert.Single(cut.FindAll($"[title='{SharedResource.SubAgentExecutionTime}']"));
         // m:ss on BOTH sides, the same formatting a tool countdown uses (ClockText). The spent side
         // is measured from a wall-clock start, so a stalled test run must not turn this red.
         Assert.Matches(@"0:4\d/5:00", badge.TextContent);
@@ -371,7 +371,7 @@ public class SubAgentViewTests : BunitContext
 
         var cut = Render<SubAgentView>(parameters => parameters.Add(p => p.SubAgent, subAgent));
 
-        Assert.Empty(cut.FindAll($"[title='{SharedResource.MaxExecutionTimePerSubAgent}']"));
+        Assert.Empty(cut.FindAll($"[title='{SharedResource.SubAgentExecutionTime}']"));
     }
 
     [Fact]

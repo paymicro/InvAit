@@ -101,6 +101,15 @@ const toolHandlersMock = {
     buildWorkspaceFiles: sinon.stub().returns([]),
 };
 
+// --- sessionStore mock ---
+
+const sessionStoreMock = {
+    saveSession: sinon.stub(),
+    loadSession: sinon.stub(),
+    deleteSession: sinon.stub(),
+    listSessions: sinon.stub(),
+};
+
 // --- mcpClientRegistry mock ---
 
 const mockMcpInstance = {
@@ -141,6 +150,7 @@ Module._load = function (request: string, parent: any, isMain: boolean) {
     if (request === 'os') return osStub;
     if (request === 'child_process') return childProcessStub;
     if (request === './toolHandlers' || request === '../toolHandlers') return toolHandlersMock;
+    if (request === './toolHandlers/sessionStore' || request === '../toolHandlers/sessionStore') return sessionStoreMock;
     if (request === './mcpClientRegistry' || request === '../mcpClientRegistry') return { McpClientRegistry: MockMcpClientRegistry };
     if (request === './contextPublisher' || request === '../contextPublisher') return contextPublisherMock;
     if (request === './logger' || request === '../logger') return loggerMock;
@@ -221,6 +231,11 @@ describe('toolDispatcher', () => {
 
         dispatchToolStub.resetHistory();
         invalidateContextCacheStub.resetHistory();
+
+        sessionStoreMock.saveSession.reset();
+        sessionStoreMock.loadSession.reset();
+        sessionStoreMock.deleteSession.reset();
+        sessionStoreMock.listSessions.reset();
 
         // `.reset()` (behaviour + history), not `.resetHistory()`: `sinon.restore()` does not
         // clear behaviour on these bare object-owned stubs, so a `resolves`/`rejects` set in one
@@ -1094,6 +1109,77 @@ describe('toolDispatcher', () => {
             const response = getLastResponse(panel);
             expect(response.success).to.be.false;
             expect(response.payload).to.equal('Dispatch failed');
+        });
+    });
+
+    // -----------------------------------------------------------------------
+    // session_* — file-based session storage
+    // -----------------------------------------------------------------------
+
+    describe('session storage', () => {
+        it('session_save should parse the payload and delegate to saveSession', async () => {
+            sessionStoreMock.saveSession.returns({ success: true, payload: 'OK' });
+
+            const panel = createFakePanel();
+            await handleVsRequest(panel, createMessage('session_save', 'corr-1', '{"id":"session_a","json":"{}"}'));
+
+            const response = getLastResponse(panel);
+            expect(response.success).to.be.true;
+            expect(response.payload).to.equal('OK');
+            expect(sessionStoreMock.saveSession.firstCall.args[0]).to.deep.equal({ id: 'session_a', json: '{}' });
+            expect(dispatchToolStub.called).to.be.false;
+        });
+
+        it('session_save should fail on a malformed payload', async () => {
+            const panel = createFakePanel();
+            await handleVsRequest(panel, createMessage('session_save', 'corr-1', 'not json'));
+
+            expect(getLastResponse(panel).success).to.be.false;
+            expect(sessionStoreMock.saveSession.called).to.be.false;
+        });
+
+        it('session_load should pass the bare id to loadSession', async () => {
+            sessionStoreMock.loadSession.returns({ success: true, payload: '{"v":1}' });
+
+            const panel = createFakePanel();
+            await handleVsRequest(panel, createMessage('session_load', 'corr-1', 'session_a'));
+
+            const response = getLastResponse(panel);
+            expect(response.success).to.be.true;
+            expect(response.payload).to.equal('{"v":1}');
+            expect(sessionStoreMock.loadSession.firstCall.args[0]).to.equal('session_a');
+        });
+
+        it('session_load should surface the refusal reason', async () => {
+            sessionStoreMock.loadSession.returns({ success: false, error: "Session 'x' not found." });
+
+            const panel = createFakePanel();
+            await handleVsRequest(panel, createMessage('session_load', 'corr-1', 'session_x'));
+
+            const response = getLastResponse(panel);
+            expect(response.success).to.be.false;
+            expect(response.payload).to.equal("Session 'x' not found.");
+        });
+
+        it('session_delete should pass the bare id to deleteSession', async () => {
+            sessionStoreMock.deleteSession.returns({ success: true, payload: 'OK' });
+
+            const panel = createFakePanel();
+            await handleVsRequest(panel, createMessage('session_delete', 'corr-1', 'session_a'));
+
+            expect(getLastResponse(panel).success).to.be.true;
+            expect(sessionStoreMock.deleteSession.firstCall.args[0]).to.equal('session_a');
+        });
+
+        it('session_list should return the JSON array from listSessions', async () => {
+            sessionStoreMock.listSessions.returns({ success: true, payload: '["session_a"]' });
+
+            const panel = createFakePanel();
+            await handleVsRequest(panel, createMessage('session_list', 'corr-1'));
+
+            const response = getLastResponse(panel);
+            expect(response.success).to.be.true;
+            expect(response.payload).to.equal('["session_a"]');
         });
     });
 

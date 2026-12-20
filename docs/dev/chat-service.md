@@ -76,7 +76,13 @@ resolved from the mode. The caller still owns the turn cycle.
 
 Persistence. Autosave is an invariant of the session model, not a duty of callers: structural
 mutations mark the session dirty and a coalescing pump writes it. `SaveSessionAsync` forces an
-immediate flush.
+immediate flush. A session is one JSON file (see [session-storage.md](session-storage.md)); the
+service serialises it and hands the string to `ISessionStore`, so the file format and the session
+format cannot drift apart. A failed write leaves the session dirty **and re-arms the pump**: the
+debounce that led to the write is already cancelled, so a dirty flag alone would wait for the next
+user action. The retry is bounded and backed off (750 ms → 12 s, `MaxSaveRetries` = 5) — a
+permanently broken storage must not turn the pump into a busy loop. A successful write or a real
+mutation resets the streak.
 
 `LoadSessionAsync` also runs `PurgeLegacyEmptyTurns`, so a session written before the lazy turn
 messages existed is cleaned on the way in. The purge happens in memory only: the cleaned session is
@@ -86,8 +92,15 @@ A multi-megabyte `setItem` on the single WASM thread was one of the blocking poi
 
 ### `GetRecentSessionsAsync(count)`
 
-Recent session summaries, cached in memory. Sessions without a user message are treated as invalid
-and removed.
+Recent session summaries, cached in memory. A session is removed only when it has **no messages at
+all** — NOT when it has no user message: compression collapses the start of the conversation into an
+assistant summary and the user can delete their own first message, so a session with work in it can
+have no `user` message left (that condition used to destroy real history). The preview is the first
+user message with text, else the first message of any role with text, technical notes skipped —
+computed by ONE helper (`BuildPreview`) shared with `UpdateSessionCache`, so a save cannot overwrite
+the preview a listing just produced. Both this and `LoadSessionAsync` run the one-time `localStorage`
+→ file migration first (idempotent, no flag: the signal is the presence of `session_*` keys). See
+[session-storage.md](session-storage.md#what-counts-as-a-session-worth-keeping).
 
 ### `Options`
 

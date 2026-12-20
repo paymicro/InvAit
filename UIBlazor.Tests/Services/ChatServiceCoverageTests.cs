@@ -117,8 +117,8 @@ public partial class ChatServiceTests
         var longMessage = new string('x', 60);
         var session = new ConversationSession { Id = id };
         session.SetMessages([new VisualChatMessage { Content = longMessage }]);
-        _localStorageMock.Setup(ls => ls.GetAllKeysAsync()).ReturnsAsync([id]);
-        _localStorageMock.Setup(ls => ls.TryGetItemAsync<ConversationSession>(id)).ReturnsAsync(session);
+        _sessionStoreMock.Setup(s => s.ListIdsAsync()).ReturnsAsync([id]);
+        _sessionStoreMock.Setup(s => s.LoadAsync(id)).ReturnsAsync(SessionLoadResult.Ok(JsonSerializer.Serialize(session)));
 
         var summaries = await CreateChatService().GetRecentSessionsAsync(5);
 
@@ -127,17 +127,112 @@ public partial class ChatServiceTests
     }
 
     [Fact]
-    public async Task GetRecentSessionsAsync_SessionWithoutUserMessages_IsDeletedFromStorage()
+    public async Task GetRecentSessionsAsync_EmptySession_IsDeletedFromStorage()
     {
+        // Сессия без единого сообщения — мусор: её создали и не использовали.
         const string id = "session_2025-01-01T00:00:00";
-        _localStorageMock.Setup(ls => ls.GetAllKeysAsync()).ReturnsAsync([id]);
-        _localStorageMock.Setup(ls => ls.TryGetItemAsync<ConversationSession>(id))
-            .ReturnsAsync(new ConversationSession { Id = id }); // no messages
+        _sessionStoreMock.Setup(s => s.ListIdsAsync()).ReturnsAsync([id]);
+        _sessionStoreMock.Setup(s => s.LoadAsync(id))
+            .ReturnsAsync(SessionLoadResult.Ok(JsonSerializer.Serialize(new ConversationSession { Id = id }))); // no messages
 
         var summaries = await CreateChatService().GetRecentSessionsAsync(5);
 
         Assert.Empty(summaries);
-        _localStorageMock.Verify(ls => ls.RemoveItemAsync(id), Times.Once);
+        _sessionStoreMock.Verify(s => s.DeleteAsync(id), Times.Once);
+    }
+
+    [Fact]
+    public async Task GetRecentSessionsAsync_SessionWithoutUserMessage_IsKept()
+    {
+        // Сессия БЕЗ user-сообщения, но С сообщениями — живая и не должна удаляться.
+        // Ровно этот случай снёс пользователю историю: компрессия сворачивает начало переписки
+        // в сводку (assistant), а своё первое сообщение можно удалить. Условие удаления —
+        // «нет сообщений», а не «нет user-сообщения».
+        const string id = "session_2025-01-01T00:00:00";
+        var session = new ConversationSession { Id = id };
+        session.SetMessages([
+            new VisualChatMessage { Role = ChatMessageRole.Assistant, Content = "summary of the history" }
+        ]);
+        _sessionStoreMock.Setup(s => s.ListIdsAsync()).ReturnsAsync([id]);
+        _sessionStoreMock.Setup(s => s.LoadAsync(id)).ReturnsAsync(SessionLoadResult.Ok(JsonSerializer.Serialize(session)));
+
+        var summaries = await CreateChatService().GetRecentSessionsAsync(5);
+
+        // Сессия в списке и НЕ удалена; превью взято из первого сообщения любой роли.
+        var summary = Assert.Single(summaries);
+        Assert.Equal("summary of the history", summary.FirstUserMessage);
+        _sessionStoreMock.Verify(s => s.DeleteAsync(id), Times.Never);
+    }
+
+    [Fact]
+    public async Task GetRecentSessionsAsync_ReadError_IsKeptAndNotDeleted()
+    {
+        // Файл есть, но прочитать его не удалось (занят другим хостом, сбой IO) — сессия
+        // НЕ удаляется: именно это отличает «не прочиталось» от «файла нет».
+        const string id = "session_2025-01-01T00:00:00";
+        _sessionStoreMock.Setup(s => s.ListIdsAsync()).ReturnsAsync([id]);
+        _sessionStoreMock.Setup(s => s.LoadAsync(id)).ReturnsAsync(SessionLoadResult.Error());
+
+        var summaries = await CreateChatService().GetRecentSessionsAsync(5);
+
+        Assert.Empty(summaries);
+        _sessionStoreMock.Verify(s => s.DeleteAsync(id), Times.Never);
+    }
+
+    [Fact]
+    public async Task GetRecentSessionsAsync_NotFound_IsRemovedFromTheList()
+    {
+        // Файл исчез между листингом и чтением (другой хост удалил, пользователь почистил
+        // папку) — штатный исход: из списка убираем, но в лог не пишем Error.
+        const string id = "session_2025-01-01T00:00:00";
+        _sessionStoreMock.Setup(s => s.ListIdsAsync()).ReturnsAsync([id]);
+        _sessionStoreMock.Setup(s => s.LoadAsync(id)).ReturnsAsync(SessionLoadResult.NotFound());
+
+        var summaries = await CreateChatService().GetRecentSessionsAsync(5);
+
+        Assert.Empty(summaries);
+        _sessionStoreMock.Verify(s => s.DeleteAsync(id), Times.Once);
+    }
+
+    [Fact]
+    public async Task GetRecentSessionsAsync_TechnicalOnlySession_IsKept_AndPreviewSkipsTheNote()
+    {
+        // Technical-заметка — не часть переписки (BuildWire её не отправляет), но сессия
+        // с ней — не мусор: сообщения есть. Превью её не показывает.
+        const string id = "session_2025-01-01T00:00:00";
+        var session = new ConversationSession { Id = id };
+        session.SetMessages([
+            VisualChatMessage.CreateTechnical("Retry 1/3 — timeout"),
+            VisualChatMessage.CreateUser("real question")
+        ]);
+        _sessionStoreMock.Setup(s => s.ListIdsAsync()).ReturnsAsync([id]);
+        _sessionStoreMock.Setup(s => s.LoadAsync(id)).ReturnsAsync(SessionLoadResult.Ok(JsonSerializer.Serialize(session)));
+
+        var summaries = await CreateChatService().GetRecentSessionsAsync(5);
+
+        var summary = Assert.Single(summaries);
+        Assert.Equal("real question", summary.FirstUserMessage);
+        _sessionStoreMock.Verify(s => s.DeleteAsync(id), Times.Never);
+    }
+
+    [Fact]
+    public async Task GetRecentSessionsAsync_EmptyFirstUserContent_FallsBackToNextMessage()
+    {
+        // Image-only сообщение (пустой текст + картинки) — валидное. Превью не должно
+        // стать пустым, если дальше в истории есть текст.
+        const string id = "session_2025-01-01T00:00:00";
+        var session = new ConversationSession { Id = id };
+        session.SetMessages([
+            VisualChatMessage.CreateUser(string.Empty, images: [new ChatImage("image/png", "QUJD")]),
+            new VisualChatMessage { Role = ChatMessageRole.Assistant, Content = "what I see" }
+        ]);
+        _sessionStoreMock.Setup(s => s.ListIdsAsync()).ReturnsAsync([id]);
+        _sessionStoreMock.Setup(s => s.LoadAsync(id)).ReturnsAsync(SessionLoadResult.Ok(JsonSerializer.Serialize(session)));
+
+        var summaries = await CreateChatService().GetRecentSessionsAsync(5);
+
+        var summary = Assert.Single(summaries);
+        Assert.Equal("what I see", summary.FirstUserMessage);
     }
 
     // ───────────────────────────────────────────────────────────────────────
@@ -185,8 +280,8 @@ public partial class ChatServiceTests
     {
         // Arrange - a long debounce proves the write does not happen on the load path itself.
         const string id = "session_2025-01-01T00:00:00";
-        _localStorageMock.Setup(ls => ls.TryGetItemAsync<ConversationSession>(id))
-            .ReturnsAsync(CreateLegacySessionWithEmptyTurn(id));
+        _sessionStoreMock.Setup(s => s.LoadAsync(id))
+            .ReturnsAsync(SessionLoadResult.Ok(JsonSerializer.Serialize(CreateLegacySessionWithEmptyTurn(id))));
 
         using var service = CreateChatService();
         service.AutosaveDelay = TimeSpan.FromSeconds(30);
@@ -199,8 +294,8 @@ public partial class ChatServiceTests
         Assert.Equal("hello", message.Content);
 
         // Assert (b): nothing was serialised/written while the load was running.
-        _localStorageMock.Verify(
-            ls => ls.SetItemAsync(It.IsAny<string>(), It.IsAny<ConversationSession>()),
+        _sessionStoreMock.Verify(
+            s => s.SaveAsync(It.IsAny<string>(), It.IsAny<string>()),
             Times.Never);
     }
 
@@ -210,8 +305,8 @@ public partial class ChatServiceTests
         // (c) The deferred write really happens: the autosave pump (attached by the Session
         // setter) persists the cleaned session after the debounce, so the cleanup is not lost.
         const string id = "session_2025-01-02T00:00:00";
-        _localStorageMock.Setup(ls => ls.TryGetItemAsync<ConversationSession>(id))
-            .ReturnsAsync(CreateLegacySessionWithEmptyTurn(id));
+        _sessionStoreMock.Setup(s => s.LoadAsync(id))
+            .ReturnsAsync(SessionLoadResult.Ok(JsonSerializer.Serialize(CreateLegacySessionWithEmptyTurn(id))));
 
         var saved = CaptureSessionSaves();
         using var service = CreateChatService();
@@ -236,11 +331,11 @@ public partial class ChatServiceTests
     {
         const string olderId = "session_2024-01-01T00:00:00";
         const string newerId = "session_2025-06-15T10:00:00";
-        _localStorageMock.Setup(ls => ls.GetAllKeysAsync()).ReturnsAsync([olderId, newerId]);
-        _localStorageMock.Setup(ls => ls.TryGetItemAsync<ConversationSession>(olderId))
-            .ReturnsAsync(new ConversationSession { Id = olderId });
-        _localStorageMock.Setup(ls => ls.TryGetItemAsync<ConversationSession>(newerId))
-            .ReturnsAsync(new ConversationSession { Id = newerId });
+        _sessionStoreMock.Setup(s => s.ListIdsAsync()).ReturnsAsync([olderId, newerId]);
+        _sessionStoreMock.Setup(s => s.LoadAsync(olderId))
+            .ReturnsAsync(SessionLoadResult.Ok(JsonSerializer.Serialize(new ConversationSession { Id = olderId })));
+        _sessionStoreMock.Setup(s => s.LoadAsync(newerId))
+            .ReturnsAsync(SessionLoadResult.Ok(JsonSerializer.Serialize(new ConversationSession { Id = newerId })));
 
         var chatService = CreateChatService();
         await chatService.LoadLastSessionOrGenerateNewAsync();

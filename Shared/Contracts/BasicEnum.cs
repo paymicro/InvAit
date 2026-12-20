@@ -36,6 +36,12 @@ public static class BasicEnum
     // User interaction
     public const string AskUser             = "ask_user";
 
+    // Session storage (files, not localStorage — see SessionFileProtocol)
+    public const string SessionSave         = "session_save";
+    public const string SessionLoad         = "session_load";
+    public const string SessionDelete       = "session_delete";
+    public const string SessionList         = "session_list";
+
     // System heartbeat
     public const string UIReady             = "ui_ready";
     public const string LogError            = "log_error";              // fire-and-forget: UI -> host log (без ответа)

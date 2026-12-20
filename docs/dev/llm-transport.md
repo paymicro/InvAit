@@ -71,14 +71,16 @@ Enforced in ONE place, `AiChatInput.AddImageFromDataUrl`:
 |-------|-------|
 | Per image | **2 MB decoded** (`MaxImageBytes`, measured from the base64 length — no 2 MB allocation) |
 | Per message | **4 images** (`MaxImagesPerMessage`) |
-| **Total per message** | **2 MB decoded** (`MaxTotalImageBytesPerMessage`) — the per-image cap alone is not enough: 4 × 2 MB would be ~11 MB of base64 in ONE localStorage key against a ~5 MB quota |
+| **Total per message** | **2 MB decoded** (`MaxTotalImageBytesPerMessage`) — the per-image cap alone is not enough: 4 × 2 MB would be ~11 MB of base64 in one request and one session file |
 | MIME | `image/png`, `image/jpeg`, `image/gif`, `image/webp` — SVG is rejected (not a raster format the vision APIs accept) |
 
-The total budget exists because of the persistence path, not the provider: the session is written as ONE
-`localStorage` key, and a quota failure used to evict **every** other session before the first retry.
-`LocalStorageService.SetWithEvictionAsync` now evicts the OLDEST other session one at a time and stops at
-the first successful write — a payload that alone exceeds the quota no longer costs the user their other
-sessions. Pinned by `LocalStorageServiceTests`.
+The total budget exists because of the persistence path, not the provider: a session is written as ONE
+file, and a payload of that size is re-serialised and written on every autosave. Sessions used to live in
+`localStorage` (quota ~5 MB per origin, one key per session), which is what the budget was originally sized
+against; they are files now — see [session-storage.md](session-storage.md).
+`LocalStorageService.SetWithEvictionAsync` (evict the OLDEST other session one at a time, stop at the first
+successful write) still guards the settings keys that remain in `localStorage`. Pinned by
+`LocalStorageServiceTests`.
 
 Two persistence invariants the caps rely on: `ChatImage.DataUrl` is `[JsonIgnore]` (otherwise base64 is
 written twice — `Base64` + `DataUrl`), and `VisualChatMessage.CreateUser` normalises an empty image list to

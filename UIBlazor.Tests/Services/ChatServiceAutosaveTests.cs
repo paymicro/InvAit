@@ -21,18 +21,21 @@ public partial class ChatServiceTests
     private List<SavedSession> CaptureSessionSaves()
     {
         var saved = new List<SavedSession>();
-        _localStorageMock
-            .Setup(ls => ls.SetItemAsync(It.IsAny<string>(), It.IsAny<ConversationSession>()))
-            .Callback<string, ConversationSession>((_, session) =>
+        _sessionStoreMock
+            .Setup(s => s.SaveAsync(It.IsAny<string>(), It.IsAny<string>()))
+            .Callback<string, string>((id, json) =>
             {
+                // Снимок берётся из ЗАПИСАННОГО JSON, а не из живого объекта: файл — это то,
+                // что пользователь получит при следующем запуске.
+                var session = JsonSerializer.Deserialize<ConversationSession>(json)!;
                 var messages = session.GetMessagesSnapshot();
-                var snapshot = new SavedSession(session.Id, messages.Count, session.Mode,
+                var snapshot = new SavedSession(id, messages.Count, session.Mode,
                     messages.Count == 0 ? string.Empty : messages[^1].Content,
-                    JsonSerializer.Serialize(session));
+                    json);
                 lock (saved)
                     saved.Add(snapshot);
             })
-            .Returns(Task.CompletedTask);
+            .ReturnsAsync(true);
         return saved;
     }
 
@@ -150,15 +153,15 @@ public partial class ChatServiceTests
         var attempts = 0;
         var failing = true;
         var succeeded = false;
-        _localStorageMock
-            .Setup(ls => ls.SetItemAsync(It.IsAny<string>(), It.IsAny<ConversationSession>()))
+        _sessionStoreMock
+            .Setup(s => s.SaveAsync(It.IsAny<string>(), It.IsAny<string>()))
             .Returns(() =>
             {
                 Interlocked.Increment(ref attempts);
                 if (failing)
-                    return Task.FromException(new InvalidOperationException("storage down"));
+                    return Task.FromException<bool>(new InvalidOperationException("storage down"));
                 succeeded = true;
-                return Task.CompletedTask;
+                return Task.FromResult(true);
             });
 
         using var service = CreateChatService();
@@ -220,6 +223,29 @@ public partial class ChatServiceTests
         Assert.DoesNotContain(Snapshot(saved), s => s.Id == deletedId);
     }
 
+    [Fact]
+    public async Task DeletedSession_IsNotResurrected_EvenWhenTheWriteWasAlreadyInFlight()
+    {
+        // Гонка, которую не ловит последовательный тест выше: SaveSessionAsync снял сессию
+        // в локальный pending ДО удаления, и запись из pending прошла ПОСЛЕ него.
+        // Tombstone проверяется под гейтом, поэтому файл не возвращается.
+        var saved = CaptureSessionSaves();
+        using var service = CreateChatService();
+        service.Initialize();
+        service.AutosaveDelay = TimeSpan.FromSeconds(30);
+
+        var deletedId = service.Session.Id;
+        service.Session.AddMessage(VisualChatMessage.CreateUser("doomed"));
+
+        // Act — удаляем, затем пишем ту же сессию ещё раз (как pending из прошлого flush).
+        await service.DeleteSessionAsync(deletedId);
+        await service.SaveSessionAsync();
+        await service.SaveSessionAsync();
+
+        // Assert
+        Assert.DoesNotContain(Snapshot(saved), s => s.Id == deletedId);
+    }
+
     /// <summary>
     /// Context compression rewrites the whole history via SetMessages (the /compress path).
     /// That rewrite must be persisted on its own: before the autosave invariant it was lost on
@@ -250,6 +276,37 @@ public partial class ChatServiceTests
         var write = Snapshot(saved).Last(s => s.Id == sessionId);
         Assert.Equal(2, write.MessageCount);
         Assert.DoesNotContain("old work", write.Json);
+    }
+
+    /// <summary>
+    /// Файл сессии — UTF-8, и кириллица в нём должна быть ЧИТАЕМОЙ. Дефолтный энкодер
+    /// System.Text.Json экранирует весь non-ASCII в <c>\uXXXX</c>: файл валиден и читается
+    /// парсером, но ни глазами, ни в diff его не разобрать. Формат (PascalCase) при этом
+    /// не меняется — меняется только экранирование.
+    /// </summary>
+    [Fact]
+    public async Task SavedSession_KeepsCyrillicReadable_NotUnicodeEscaped()
+    {
+        // Arrange
+        var saved = CaptureSessionSaves();
+        using var service = CreateChatService();
+        service.AutosaveDelay = TimeSpan.Zero;
+        var sessionId = service.Session.Id;
+
+        // Act
+        service.Session.AddMessage(VisualChatMessage.CreateUser("Привет, мир"));
+
+        // Assert — в файле живой текст, а не \u041F\u0440\u0438...
+        await WaitUntilAsync(
+            () => Snapshot(saved).Exists(s => s.Id == sessionId),
+            "the session to be autosaved");
+        var json = Snapshot(saved).Single(s => s.Id == sessionId).Json;
+        Assert.Contains("Привет, мир", json);
+        Assert.DoesNotContain("\\u04", json);
+
+        // И формат не поехал: файл по-прежнему читается и даёт ту же сессию.
+        var reloaded = JsonSerializer.Deserialize<ConversationSession>(json)!;
+        Assert.Equal("Привет, мир", Assert.Single(reloaded.GetMessagesSnapshot()).Content);
     }
 
 }

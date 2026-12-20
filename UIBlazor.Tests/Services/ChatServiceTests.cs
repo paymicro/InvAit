@@ -12,6 +12,7 @@ public partial class ChatServiceTests
     private readonly Mock<IProfileManager> _profileManagerMock;
     private readonly Mock<IToolManager> _toolManagerMock;
     private readonly Mock<ILocalStorageService> _localStorageMock;
+    private readonly Mock<ISessionStore> _sessionStoreMock;
     private readonly Mock<ISkillService> _skillServiceMock;
     private readonly Mock<ICommonSettingsProvider> _commonSettingsProvider;
 
@@ -20,6 +21,7 @@ public partial class ChatServiceTests
         _profileManagerMock = new Mock<IProfileManager>();
         _toolManagerMock = new Mock<IToolManager>();
         _localStorageMock = new Mock<ILocalStorageService>();
+        _sessionStoreMock = new Mock<ISessionStore>();
         _skillServiceMock = new Mock<ISkillService>();
         _commonSettingsProvider = new Mock<ICommonSettingsProvider>();
 
@@ -43,7 +45,9 @@ public partial class ChatServiceTests
             TokensToCompress = 50000
         });
 
-        // Default setup for session listing
+        // Default setup for session listing: сессии живут в файлах, а не в localStorage.
+        _sessionStoreMock.Setup(s => s.ListIdsAsync()).ReturnsAsync([]);
+        _sessionStoreMock.Setup(s => s.SaveAsync(It.IsAny<string>(), It.IsAny<string>())).ReturnsAsync(true);
         _localStorageMock.Setup(ls => ls.GetAllKeysAsync()).ReturnsAsync([]);
 
         _commonSettingsProvider.Setup(s => s.Current).Returns(new CommonOptions());
@@ -56,6 +60,7 @@ public partial class ChatServiceTests
             _profileManagerMock.Object,
             Mock.Of<ISystemPromptBuilder>(),
             _localStorageMock.Object,
+            _sessionStoreMock.Object,
             new LoggerMock<IChatService>(),
             _toolManagerMock.Object,
             Mock.Of<IContentFilter>(),
@@ -94,10 +99,10 @@ public partial class ChatServiceTests
         var sessionId = "session_2024-01-01T12:00:00";
         var existingSession = new ConversationSession { Id = sessionId };
         existingSession.SetMessages([new() { Content = "Hi" }]);
-        _localStorageMock.Setup(ls => ls.GetAllKeysAsync())
+        _sessionStoreMock.Setup(s => s.ListIdsAsync())
             .ReturnsAsync([sessionId]);
-        _localStorageMock.Setup(ls => ls.TryGetItemAsync<ConversationSession>(sessionId))
-            .ReturnsAsync(existingSession);
+        _sessionStoreMock.Setup(s => s.LoadAsync(sessionId))
+            .ReturnsAsync(SessionLoadResult.Ok(JsonSerializer.Serialize(existingSession)));
 
         var chatService = CreateChatService();
 
@@ -113,7 +118,7 @@ public partial class ChatServiceTests
     public async Task LoadLastSessionOrGenerateNewAsync_NoSession_CreatesNew()
     {
         // Arrange
-        _localStorageMock.Setup(ls => ls.GetAllKeysAsync())
+        _sessionStoreMock.Setup(s => s.ListIdsAsync())
             .ReturnsAsync(new List<string>());
 
         var chatService = CreateChatService();

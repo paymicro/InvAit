@@ -26,6 +26,7 @@ export const fsStub = {
     unlinkSync: sinon.stub(),
     mkdirSync: sinon.stub(),
     createReadStream: sinon.stub(),
+    renameSync: sinon.stub(),
 };
 
 export const childProcessStub = {
@@ -147,6 +148,7 @@ export function resetStubs() {
     (fsStub.statSync as sinon.SinonStub).reset();
     (fsStub.unlinkSync as sinon.SinonStub).reset();
     (fsStub.mkdirSync as sinon.SinonStub).reset();
+    (fsStub.renameSync as sinon.SinonStub).reset();
     (childProcessStub.execSync as sinon.SinonStub).reset();
     (childProcessStub.spawnSync as sinon.SinonStub).reset();
     // Restore default os stub return values (do NOT reset — they need defaults)

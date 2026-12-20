@@ -53,6 +53,7 @@ export function dispatchTool(action: string, payloadStr: string | undefined, wor
                 return getAgents(params, workspaceRoot);
             case 'get_project_info':
                 return getProjectInfo(params, workspaceRoot);
+
             default:
                 return { success: false, error: 'Unknown action: ' + action };
         }
