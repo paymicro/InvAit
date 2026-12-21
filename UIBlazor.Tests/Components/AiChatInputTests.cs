@@ -1234,7 +1234,7 @@ public class AiChatInputTests : BunitContext
         await cut.InvokeAsync(() => cut.Instance.AddImageFromDataUrl(dataUrl, "second.png"));
 
         // Assert - только одна картинка принята
-        Assert.Equal(1, cut.FindAll(".image-chip").Count);
+        Assert.Single(cut.FindAll(".image-chip"));
     }
 
     [Fact]

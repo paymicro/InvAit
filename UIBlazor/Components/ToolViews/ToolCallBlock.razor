@@ -177,7 +177,7 @@
 
     private int _lastSubAgentCount = -1;
     private int _lastApprovalStatus = -1;
-    private bool _lastHasResult;
+    private ToolResult? _lastResult;
     private bool _lastArgumentsOpen;
     private string? _lastArgs;
 
@@ -198,7 +198,11 @@
     {
         var status = (int)ToolCall.ApprovalStatus;
         var count = ToolCall.SubAgents?.Count ?? 0;
-        var hasResult = ToolCall.Result is not null;
+        // The RESULT INSTANCE, not "is there a result": `ToolCall.Result` is an init-only payload, so
+        // its assignment is the only change a result has (+ the arrival itself). Comparing a bare
+        // `Result is not null` flag missed a REPLACED result — compression swaps a long payload for a
+        // note while the block shows it, and the block kept rendering the old text.
+        var result = ToolCall.Result;
         // `ArgumentsOpen` MUST be part of the snapshot. It is the ONLY input that decides whether the
         // mode badge is a fact or a "still arriving" ellipsis, and the transition that clears it
         // (PrepareToolsForApprovals) usually changes nothing else: the approval status stays whatever
@@ -211,14 +215,14 @@
 
         var changed = status != _lastApprovalStatus ||
                       count != _lastSubAgentCount ||
-                      hasResult != _lastHasResult ||
+                      !ReferenceEquals(result, _lastResult) ||
                       open != _lastArgumentsOpen ||
                       !string.Equals(args, _lastArgs, StringComparison.Ordinal);
         if (changed)
         {
             _lastApprovalStatus = status;
             _lastSubAgentCount = count;
-            _lastHasResult = hasResult;
+            _lastResult = result;
             _lastArgumentsOpen = open;
             _lastArgs = args;
         }
@@ -229,7 +233,7 @@
     {
         _lastApprovalStatus = (int)ToolCall.ApprovalStatus;
         _lastSubAgentCount = ToolCall.SubAgents?.Count ?? 0;
-        _lastHasResult = ToolCall.Result is not null;
+        _lastResult = ToolCall.Result;
         _lastArgumentsOpen = ToolCall.ArgumentsOpen;
         _lastArgs = ToolCall.Function.Arguments;
     }
@@ -243,10 +247,21 @@
     }
 
     /// <summary>
-    /// Subscribes to SubAgentsChanged for live attach discovery (e.g. nested batches).
+    /// Subscribes to the two notifications this model raises OUTSIDE the render cascade:
+    /// <see cref="ToolCall.SubAgentsChanged"/> for live attach discovery (e.g. nested batches) and
+    /// <see cref="ToolCall.Changed"/> for the result assignment and the execution clock.
+    /// <para>
+    /// Why the second one is load-bearing: the handler writes the results from the batch loop and
+    /// the parent renders only when the WHOLE batch is done, so a call that finished while a
+    /// sibling waited for approval had no render at all — the block stayed on the progress line
+    /// (the <c>Result is null</c> branch) while the badge inside it already showed the measured
+    /// time, and the result appeared only after the sibling was approved.
+    /// </para>
+    /// <para>
     /// Re-keyed on every ToolCall parameter change: an owner-bump cascade may be skipped
     /// by the renderer for unchanged-parameter components, so the subscription must
     /// survive parameter re-assignment (reference-check, unsubscribe the old instance).
+    /// </para>
     /// </summary>
     private void SubscribeToToolCall(ToolCall toolCall)
     {
@@ -254,11 +269,24 @@
             return;
 
         if (_subscribedToolCall is not null)
+        {
             _subscribedToolCall.SubAgentsChanged -= OnSubAgentsChanged;
+            _subscribedToolCall.Changed -= OnToolCallChanged;
+        }
 
         _subscribedToolCall = toolCall;
         toolCall.SubAgentsChanged += OnSubAgentsChanged;
+        toolCall.Changed += OnToolCallChanged;
     }
+
+    /// <summary>
+    /// A rendered field of the call changed with no parent cascade behind it (result assigned,
+    /// execution clock stamped / measured). The render still goes through <see cref="HasChanges"/>:
+    /// a start stamp alone changes nothing this block shows, so its own gate vetoes it — the badge
+    /// is the component that must react to that one, and it subscribes separately.
+    /// </summary>
+    private void OnToolCallChanged()
+        => InvokeAsync(StateHasChanged);
 
     private void OnSubAgentsChanged()
         => InvokeAsync(() =>
@@ -516,7 +544,10 @@
         {
             ResetArgsDocument();
             if (_subscribedToolCall is not null)
+            {
                 _subscribedToolCall.SubAgentsChanged -= OnSubAgentsChanged;
+                _subscribedToolCall.Changed -= OnToolCallChanged;
+            }
             foreach (var subAgent in _subAgents)
                 subAgent.StateChanged -= OnSubAgentStateChanged;
         }

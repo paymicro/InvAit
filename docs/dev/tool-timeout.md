@@ -145,6 +145,12 @@ setting hides the running countdown there — while the command itself still get
 (`ToolTimeout.Resolve`). Two different questions, two different answers on purpose: the badge answers
 "how much longer may this take", the limit answers "when do we kill it".
 
+Both stamps ride the one `ToolCall.Changed` notification, which the owning `ToolCallBlock` subscribes
+to as well: the clock is written outside the render cascade, and so is the result itself — a call that
+finished while a sibling still waited for approval repainted only its badge and kept its block on the
+progress line until the batch ended (see
+[render-performance.md](render-performance.md#message-level-notification-not-a-parent-re-render)).
+
 The one call that does not use `CommonOptions.ToolTimeoutMs` is `delegate_task`:
 `ToolCallBlock.BadgeTimeoutMs` passes `MaxExecutionTimePerSubAgent` instead, because the branch has
 its own limit and the tool timeout of the delegating call would describe a clock nobody enforces. That
@@ -175,6 +181,11 @@ process-group handling, so it is documented rather than pretended away.
   negative wait on a value near `int.MaxValue` — no waiting, so no flakiness.
 - `UIBlazor.Tests/Agents/BuiltInAgentTests`: the setting rides in the payload and overrides the value
   the model supplied.
+- `ToolTimeoutBadgeTests`: the clock is stamped on the model, not in the render cascade; the badge
+  appears, switches to the measured duration and stops ticking without any parent render.
+- `ToolCallBlockTests`: the same raise repaints the BLOCK — `ResultAssignedMidBatch_RepaintsWithoutParentCascade`
+  (a call that finishes while a sibling waits) and `ResultAssignedWithoutClockStamp_RepaintsToo`
+  (the "can't execute" result, which carries no stamp at all).
 - `VsCode/src/test/toolHandlers/bash.test.ts`: `timeoutMs` reaches `spawnSync`, falls back on a
   missing, non-positive, prose or unrepresentable value, is clamped to the timer range, the message
   reports the effective number, the partial output survives the kill, an `ENOBUFS` overflow is not

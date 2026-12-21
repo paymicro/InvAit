@@ -84,6 +84,64 @@ public class ToolCallExecutionClockTests
     }
 
     [Fact]
+    public void MarkExecutionStarted_RaisesChanged()
+    {
+        // The handler stamps outside the render cascade: without this no block repaints.
+        var call = new ToolCall();
+        var raised = 0;
+        call.Changed += () => raised++;
+
+        call.MarkExecutionStarted();
+
+        Assert.Equal(1, raised);
+    }
+
+    [Fact]
+    public void MarkExecutionFinished_RaisesChanged()
+    {
+        var call = new ToolCall();
+        var raised = 0;
+        call.Changed += () => raised++;
+        call.MarkExecutionStarted();
+        raised = 0;
+
+        call.MarkExecutionFinished();
+
+        Assert.Equal(1, raised);
+    }
+
+    [Fact]
+    public void ResultAssignment_RaisesChanged()
+    {
+        // The regression this covers: a batch whose first tool finished while the second still
+        // waited for approval. The result is written from the batch loop with no parent cascade
+        // behind it, so the owning block never repainted and stayed on the progress line.
+        var call = new ToolCall();
+        var raised = 0;
+        call.Changed += () => raised++;
+
+        call.Result = new ToolResult { Content = "done" };
+
+        Assert.Equal(1, raised);
+    }
+
+    [Fact]
+    public void SameResultInstanceAssignedAgain_DoesNotRaiseChanged()
+    {
+        // A re-run path reusing the object renders identically: an extra raise would repaint
+        // the block for a payload it already shows.
+        var call = new ToolCall();
+        var result = new ToolResult { Content = "done" };
+        call.Result = result;
+        var raised = 0;
+        call.Changed += () => raised++;
+
+        call.Result = result;
+
+        Assert.Equal(0, raised);
+    }
+
+    [Fact]
     public void ExecutionElapsedMs_IsPersisted_StartStampIsNot()
     {
         var call = new ToolCall { ExecutionElapsedMs = 1_234 };

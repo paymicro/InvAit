@@ -30,9 +30,10 @@
     throttles its re-renders (~10fps, gated by HasChanges()); the countdown must tick
     independently, so it owns a timer and calls InvokeAsync(StateHasChanged) directly,
     re-rendering only when the displayed text or the expired/finished state changed.
-    Start/finish transitions arrive through ToolCall.ExecutionClockChanged — the handler
-    stamps the clock outside the render cascade and nothing else would re-render the header
-    while a tool runs.
+    Start/finish transitions arrive through ToolCall.Changed — the handler stamps the clock
+    outside the render cascade and nothing else would re-render the header while a tool runs.
+    That event also fires on the RESULT assignment, which the owning ToolCallBlock needs and
+    this badge ignores (SyncTimer reads the clock only).
 *@
 
 @if (ShowBadge)
@@ -97,13 +98,13 @@
     private void SubscribeToClock(ToolCall toolCall)
     {
         if (_observedToolCall is not null)
-            _observedToolCall.ExecutionClockChanged -= OnExecutionClockChanged;
+            _observedToolCall.Changed -= OnToolCallChanged;
 
         _observedToolCall = toolCall;
-        toolCall.ExecutionClockChanged += OnExecutionClockChanged;
+        toolCall.Changed += OnToolCallChanged;
     }
 
-    private void OnExecutionClockChanged()
+    private void OnToolCallChanged()
     {
         if (_disposed)
             return;
@@ -230,7 +231,7 @@
 
         _disposed = true;
         if (_observedToolCall is not null)
-            _observedToolCall.ExecutionClockChanged -= OnExecutionClockChanged;
+            _observedToolCall.Changed -= OnToolCallChanged;
 
         _clock?.Dispose();
     }

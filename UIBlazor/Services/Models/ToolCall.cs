@@ -53,8 +53,29 @@ public class ToolCall
     [JsonIgnore]
     public bool ArgumentsOpen { get; set; }
 
+    private ToolResult? _result;
+
+    /// <summary>
+    /// The answer of this call. Assigning it raises <see cref="Changed"/>: the result is written
+    /// by the handler OUTSIDE the render cascade (mid-batch, while sibling calls are still queued
+    /// or waiting for approval), so nothing else would repaint the owning block — the block kept
+    /// rendering the progress line while the badge inside it already showed the measured time.
+    /// </summary>
     [JsonPropertyName("result")]
-    public ToolResult? Result { get; set; }
+    public ToolResult? Result
+    {
+        get => _result;
+        set
+        {
+            // Same instance twice (a re-run path reusing the object) renders identically:
+            // raising there would re-render every sibling block for nothing.
+            if (ReferenceEquals(_result, value))
+                return;
+
+            _result = value;
+            NotifyChanged();
+        }
+    }
 
     /// <summary>
     /// UTC moment when the tool body was actually invoked. Stamped by
@@ -79,13 +100,20 @@ public class ToolCall
     public bool IsExecuting => ExecutionStartedAtUtc is not null && ExecutionElapsedMs is null;
 
     /// <summary>
-    /// Raised when the execution clock changes state (start stamped / duration measured).
-    /// The handler stamps the clock outside the render cascade, and nothing else would make
-    /// the badge re-render at that moment (a running tool produces no parent re-renders).
-    /// The rendering <see cref="ToolTimeoutBadge"/> subscribes to it — same pattern as
+    /// Raised when a field the UI renders changed OUTSIDE the render cascade: the result
+    /// assignment and the execution clock (start stamped / duration measured).
+    /// <para>
+    /// The handler writes both from the batch loop, and the parent's cascade reaches the
+    /// tool-call blocks only once the WHOLE batch is done (<c>ExecuteToolBatchAsync</c> renders
+    /// in its <c>finally</c>). So a call that finished while a sibling still waited for approval
+    /// had no render of its own: its block stayed on the progress line although the badge inside
+    /// it already carried the measured duration, and the result appeared only after the sibling
+    /// was approved. Both subscribers <see cref="ToolTimeoutBadge"/> (the clock) and the owning
+    /// <c>ToolCallBlock</c> (the result block) listen here — same pattern as
     /// <see cref="SubAgentsChanged"/>.
+    /// </para>
     /// </summary>
-    public event Action? ExecutionClockChanged;
+    public event Action? Changed;
 
     /// <summary>
     /// Stamps the execution start. Idempotent: a repeated call keeps the first stamp,
@@ -97,7 +125,7 @@ public class ToolCall
             return;
 
         ExecutionStartedAtUtc = DateTime.UtcNow;
-        NotifyExecutionClockChanged();
+        NotifyChanged();
     }
 
     /// <summary>
@@ -112,11 +140,12 @@ public class ToolCall
 
         var elapsedMs = (DateTime.UtcNow - startedAt).TotalMilliseconds;
         ExecutionElapsedMs = (long)Math.Max(0, elapsedMs);
-        NotifyExecutionClockChanged();
+        NotifyChanged();
     }
 
-    private void NotifyExecutionClockChanged()
-        => Volatile.Read(ref ExecutionClockChanged)?.Invoke();
+    /// <summary>Notifies subscribers that a rendered field changed outside the render cascade.</summary>
+    public void NotifyChanged()
+        => Volatile.Read(ref Changed)?.Invoke();
 
     /// <summary>
     /// All sub-agent branches created by this delegate_task call

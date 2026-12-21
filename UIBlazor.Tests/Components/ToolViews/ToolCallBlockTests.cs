@@ -1193,6 +1193,94 @@ public class ToolCallBlockTests : BunitContext
         Assert.Empty(cut.FindAll(".rz-badge"));
     }
 
+    [Fact]
+    public async Task ResultAssignedMidBatch_RepaintsWithoutParentCascade()
+    {
+        // todo.md regression: two tools in one batch — the first finished while the second was
+        // still waiting for approval. The handler writes the result from the batch loop and the
+        // parent renders only when the WHOLE batch is done, so no cascade ever reached this block:
+        // it stayed on the progress line (the Result-is-null branch) even though the badge inside
+        // it already showed the measured duration. The model's own notification is the only way in.
+        var call = CreateReadyCall(BuiltInToolEnum.ReadFiles, """{"paths":["f.cs"]}""");
+        call.ExecutionStartedAtUtc = DateTime.UtcNow.AddSeconds(-5);
+
+        var cut = Render<ToolCallBlock>(parameters => parameters
+            .Add(p => p.ToolCall, call));
+
+        Assert.NotEmpty(cut.FindAll(".tool-call-progress"));
+        Assert.Empty(cut.FindAll(".tool-call-details .custom-details"));
+
+        // What ToolCallHandler does when THIS call's body returns — nothing else touches the UI.
+        call.Result = new ToolResult
+        {
+            Name = BuiltInToolEnum.ReadFiles,
+            Content = "file body",
+            Success = true
+        };
+        call.MarkExecutionFinished();
+
+        await cut.WaitForAssertionAsync(() =>
+        {
+            Assert.Empty(cut.FindAll(".tool-call-progress"));
+            Assert.NotEmpty(cut.FindAll(".tool-call-details .custom-details"));
+            Assert.Contains("file body", cut.Markup);
+        }, TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task ResultAssignedWithoutClockStamp_RepaintsToo()
+    {
+        // "Tool can't execute" (not allowed in this mode) writes ONLY the result — no start stamp,
+        // no measurement. A subscription to the clock event alone would cover the executed call and
+        // miss this one, so the notification must belong to the RESULT assignment.
+        var call = CreateReadyCall(BuiltInToolEnum.Bash, """{"command":"ls"}""");
+
+        var cut = Render<ToolCallBlock>(parameters => parameters
+            .Add(p => p.ToolCall, call));
+
+        Assert.NotEmpty(cut.FindAll(".tool-call-progress"));
+
+        call.Result = new ToolResult { Name = BuiltInToolEnum.Bash, Content = "Tool bash can't execute", Success = false };
+
+        await cut.WaitForAssertionAsync(() =>
+        {
+            Assert.Empty(cut.FindAll(".tool-call-progress"));
+            Assert.NotEmpty(cut.FindAll(".tool-call-details .custom-details"));
+        }, TimeSpan.FromSeconds(5));
+
+        // No clock stamp ⇒ no measured duration is fabricated for a tool that never ran.
+        Assert.Null(call.ExecutionElapsedMs);
+        Assert.Empty(cut.FindAll(".tool-timeout-elapsed"));
+    }
+
+    [Fact]
+    public async Task ResultReplaced_RepaintsTheNewPayload()
+    {
+        // The snapshot compares the Result INSTANCE, not "is there a result": compression swaps a
+        // long payload for a note while the block shows the old text, and a bare boolean gate vetoed
+        // that render — the block kept the removed text on screen.
+        var call = CreateReadyCall(BuiltInToolEnum.ReadFiles, """{"paths":["f.cs"]}""");
+        call.Result = new ToolResult { Name = BuiltInToolEnum.ReadFiles, Content = "the long original body", Success = true };
+
+        var cut = Render<ToolCallBlock>(parameters => parameters
+            .Add(p => p.ToolCall, call));
+
+        Assert.Contains("the long original body", cut.Markup);
+
+        call.Result = new ToolResult
+        {
+            Name = BuiltInToolEnum.ReadFiles,
+            Content = "The long result was removed after compression.",
+            Success = true
+        };
+
+        await cut.WaitForAssertionAsync(() =>
+        {
+            Assert.Contains("removed after compression", cut.Markup);
+            Assert.DoesNotContain("the long original body", cut.Markup);
+        }, TimeSpan.FromSeconds(5));
+    }
+
     #endregion
 
     #region Data Attribute Tests

@@ -69,6 +69,23 @@ Consequences when editing:
   `IsStreaming` (or in the `finally` that clears it). Any future mutation outside a stream — a
   recomputed timing, a regenerate path reusing a message — needs its own comparison first.
 
+- **A field written OUTSIDE the render cascade needs its own notification, not a better `ShouldRender`.**
+  `HasChanges` is only consulted when something renders the component, and a parent cascade is not a
+  delivery mechanism mid-batch: `ToolCallHandler` writes the results from the batch loop and
+  `ExecuteToolBatchAsync` renders in its `finally`, i.e. after the WHOLE batch. So a call that finished
+  while a sibling still waited for approval had no render at all — its `ToolCallBlock` stayed on the
+  progress line (the `Result is null` branch) while `ToolTimeoutBadge` inside it already showed the
+  measured duration, and the result appeared only once the sibling was approved or finished.
+  `ToolCall.Changed` is that notification, raised by the `Result` setter and by the two clock stamps;
+  both the owning block and the badge subscribe — the same pattern as `ToolCall.SubAgentsChanged`,
+  whose comment already says why a cascade cannot be relied on (the renderer skips unchanged-parameter
+  components). Corollary: a notification fired on a mutation the component does not show is harmless
+  but must stay gated — a start stamp raises it, changes nothing the block renders, and `HasChanges`
+  vetoes the render.
+  The snapshot of a payload compares the **instance**, not "is it present": compression replaces a long
+  `ToolResult` with a note while the block shows it, and the old `Result is not null` flag made that
+  render a no-op — the removed text stayed on screen.
+
 ### Testing a view-state render: bUnit JSInterop is Strict
 
 `SubAgentView` finishes the reveal in `OnAfterRenderAsync` (`scrollSubAgentToBottom` on new

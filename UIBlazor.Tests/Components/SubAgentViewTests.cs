@@ -668,8 +668,15 @@ public class SubAgentViewTests : BunitContext
 
         // The other half of the feature: the revealed input takes focus. Asserted explicitly so a
         // dropped focus call cannot hide behind a registered-but-unused JSInterop setup.
-        Assert.Single(JSInterop.Invocations["focusSubAgentInput"]);
-        Assert.Equal(subAgent.Id, JSInterop.Invocations["focusSubAgentInput"][0].Arguments[0]);
+        // The call is issued from OnAfterRenderAsync, i.e. AFTER the markup that shows the input is
+        // already observable: asserting on it synchronously raced the render pipeline (the markup
+        // assert above could pass while the JS invocation was still in flight), which is what made
+        // this test flaky. Wait for the invocation, like the other JS-interop tests do.
+        await cut.WaitForAssertionAsync(
+            () => Assert.NotEmpty(JSInterop.Invocations["focusSubAgentInput"]),
+            TimeSpan.FromSeconds(1));
+        var focus = Assert.Single(JSInterop.Invocations["focusSubAgentInput"]);
+        Assert.Equal(subAgent.Id, focus.Arguments[0]);
     }
 
     [Fact]
