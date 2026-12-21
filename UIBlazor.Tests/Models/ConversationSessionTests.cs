@@ -279,6 +279,135 @@ public class ConversationSessionTests
         Assert.Null(message.Images);
     }
 
+    // ───────────────────────────────────────────────────────────────────────
+    //  CreatedAt — дата ПЕРВОГО сообщения, а не момент открытия чата
+    // ───────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void CreatedAt_IsTheFirstMessageTimestamp_NotTheSessionCreationTime()
+    {
+        // Сессия создаётся при старте приложения, а первое сообщение может прийти через час:
+        // показывать в списке время открытия значило бы врать.
+        var session = new ConversationSession { Id = "s" };
+        var openedAt = session.CreatedAt;
+        var sentAt = openedAt.AddHours(1);
+
+        session.AddMessage(new VisualChatMessage { Content = "hello", Timestamp = sentAt });
+
+        Assert.Equal(sentAt, session.CreatedAt);
+        Assert.NotEqual(openedAt, session.CreatedAt);
+    }
+
+    [Fact]
+    public void CreatedAt_IsNotMovedByLaterMessages()
+    {
+        // Дата начала — у первого сообщения; следующие её не двигают.
+        var session = new ConversationSession { Id = "s" };
+        var first = new DateTime(2026, 1, 2, 3, 4, 5);
+        session.AddMessage(new VisualChatMessage { Content = "first", Timestamp = first });
+        session.AddMessage(new VisualChatMessage { Content = "second", Timestamp = first.AddMinutes(30) });
+
+        Assert.Equal(first, session.CreatedAt);
+    }
+
+    [Fact]
+    public void CreatedAt_EmptySession_IsNotSetByAnEmptySetMessages()
+    {
+        // Гард messages.Count > 0: пустой список не должен ни падать на messages[0],
+        // ни затирать дату.
+        var session = new ConversationSession { Id = "s" };
+        var openedAt = session.CreatedAt;
+
+        session.SetMessages([]);
+
+        Assert.Equal(openedAt, session.CreatedAt);
+    }
+
+    [Fact]
+    public void CreatedAt_SetMessagesOnEmptySession_TakesTheFirstMessageTimestamp()
+    {
+        // Тот же инвариант для пути SetMessages (замена всего списка).
+        var session = new ConversationSession { Id = "s" };
+        var first = new DateTime(2026, 2, 3, 4, 5, 6);
+
+        session.SetMessages([
+            new VisualChatMessage { Content = "first", Timestamp = first },
+            new VisualChatMessage { Content = "second", Timestamp = first.AddMinutes(5) }
+        ]);
+
+        Assert.Equal(first, session.CreatedAt);
+    }
+
+    [Fact]
+    public void CreatedAt_SetMessagesOnNonEmptySession_DoesNotMoveTheSessionStart()
+    {
+        // Замена списка на НЕПУСТОЙ сессии дату начала не двигает.
+        var session = new ConversationSession { Id = "s" };
+        var first = new DateTime(2026, 3, 4, 5, 6, 7);
+        session.AddMessage(new VisualChatMessage { Content = "first", Timestamp = first });
+
+        session.SetMessages([
+            new VisualChatMessage { Role = ChatMessageRole.Assistant, Content = "summary", Timestamp = first.AddDays(1) }
+        ]);
+
+        Assert.Equal(first, session.CreatedAt);
+    }
+
+    [Fact]
+    public void CreatedAt_CollapseMessages_DoesNotMoveTheSessionStart()
+    {
+        // РЕАЛЬНЫЙ путь компрессии — CollapseMessages (in-place, по ссылкам), а не SetMessages.
+        // Сворачивается начало переписки, но дата её начала — не то, что переписывает компрессия.
+        var session = new ConversationSession { Id = "s" };
+        var first = new DateTime(2026, 5, 6, 7, 8, 9);
+        var head = new VisualChatMessage { Content = "first", Timestamp = first };
+        var middle = new VisualChatMessage { Content = "middle", Timestamp = first.AddMinutes(1) };
+        var tail = new VisualChatMessage { Content = "tail", Timestamp = first.AddMinutes(2) };
+        session.AddMessage(head);
+        session.AddMessage(middle);
+        session.AddMessage(tail);
+
+        var summary = new VisualChatMessage
+        {
+            Role = ChatMessageRole.Assistant,
+            Content = "summary",
+            IsCompressedSummary = true,
+            Timestamp = first.AddDays(1)
+        };
+        session.CollapseMessages([head, middle], summary);
+
+        Assert.Equal(first, session.CreatedAt);
+    }
+
+    [Fact]
+    public void CreatedAt_RemovingTheFirstMessage_DoesNotRecalculateIt()
+    {
+        // Дата — момент начала переписки, а не «timestamp текущего первого сообщения»:
+        // удаление первого сообщения её не пересчитывает.
+        var session = new ConversationSession { Id = "s" };
+        var first = new DateTime(2026, 6, 7, 8, 9, 10);
+        var head = new VisualChatMessage { Content = "first", Timestamp = first };
+        session.AddMessage(head);
+        session.AddMessage(new VisualChatMessage { Content = "second", Timestamp = first.AddMinutes(5) });
+
+        session.RemoveMessage(head.Id);
+
+        Assert.Equal(first, session.CreatedAt);
+    }
+
+    [Fact]
+    public void CreatedAt_SurvivesSerialization()
+    {
+        // Дата — часть файла сессии: после перезагрузки она та же, а не «сейчас».
+        var session = new ConversationSession { Id = "s" };
+        var first = new DateTime(2026, 4, 5, 6, 7, 8);
+        session.AddMessage(new VisualChatMessage { Content = "first", Timestamp = first });
+
+        var restored = JsonSerializer.Deserialize<ConversationSession>(JsonSerializer.Serialize(session))!;
+
+        Assert.Equal(first, restored.CreatedAt);
+    }
+
     private static int CountOccurrences(string text, string value)
     {
         var count = 0;

@@ -8,6 +8,8 @@ public class CheckBoxTests : BunitContext
     public CheckBoxTests()
     {
         JSInterop.SetupVoid("Radzen.preventArrows", _ => true);
+        // Radzen 13 links the label in OnAfterRenderAsync (aria-labelledby) — the checkbox has a Name.
+        JSInterop.SetupVoid("Radzen.linkLabel", _ => true);
         Services.AddRadzenComponents();
     }
 

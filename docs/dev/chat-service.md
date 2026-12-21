@@ -92,7 +92,10 @@ A multi-megabyte `setItem` on the single WASM thread was one of the blocking poi
 
 ### `GetRecentSessionsAsync(count)`
 
-Recent session summaries, cached in memory. A session is removed only when it has **no messages at
+Recent session summaries, cached in memory, ordered by `CreatedAt` — the date of the session's FIRST
+MESSAGE (not the moment the chat was opened; see
+[session-storage.md](session-storage.md#the-date-shown-in-the-list-is-the-first-message-not-the-moment-the-chat-was-opened)).
+A session is removed only when it has **no messages at
 all** — NOT when it has no user message: compression collapses the start of the conversation into an
 assistant summary and the user can delete their own first message, so a session with work in it can
 have no `user` message left (that condition used to destroy real history). The preview is the first

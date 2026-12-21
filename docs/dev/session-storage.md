@@ -48,6 +48,27 @@ The id arrives over IPC and becomes a path, so it is validated **before** it bec
 (`FromFileName`), so a stray file the user created in the folder, or a temp file left by a killed
 host, is not a session.
 
+### The date shown in the list is the FIRST MESSAGE, not the moment the chat was opened
+
+`ConversationSession.CreatedAt` is set from the first message's `Timestamp` when the session gets
+its first message (`AddMessage` on an empty session, `SetMessages` on an empty session). A session
+object is created at app start (or by the "new session" button), and the first message can arrive
+an hour later — showing the opening time would be a lie. Later messages do not move it, removing
+the first message does not recalculate it (it is the moment the conversation STARTED, not the
+timestamp of whatever message happens to be first now), and compression does not move it either —
+compression is `CollapseMessages` (in-place, by reference), and the start of the conversation is
+not what it rewrites. A loaded session keeps the value from its JSON: **sessions saved before this
+rule keep the old (opening-time) value**, there is no recalculation on load. Pinned by
+`CreatedAt_*` in `ConversationSessionTests`.
+
+The **id** timestamp (`session_{yyyy-MM-ddTHH:mm:ss}_{guid}`) still records when the session object
+was created, because the id is also the file name and renaming a file on the first message would be
+a write on the hot path. Three consumers read a date and they do NOT agree for a session that sat
+empty for a while before its first message: `LoadLastSessionOrGenerateNewAsync` orders by the id
+timestamp, while `GetRecentSessionsAsync` (the picker) and `CleanupOldSessionsAsync` (retention)
+order by `CreatedAt`. So the session a startup would pick as newest can be the one retention drops
+as oldest.
+
 ## Atomic write, UTF-8 without BOM
 
 The content goes to a temp file in the **same** directory and only a completed temp file replaces

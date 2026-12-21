@@ -15,6 +15,8 @@ public partial class ToolCallHandlerTests
             Name = "edit_file",
             DisplayName = "Edit File",
             Enabled = true,
+            // The handler opens the file only for a WriteFiles tool — the fixture must say so.
+            Category = ToolCategory.WriteFiles,
             NativeTool = new NativeToolDefinition
             {
                 Function = new NativeToolFunction
@@ -33,6 +35,8 @@ public partial class ToolCallHandlerTests
             Name = "create_file",
             DisplayName = "Create File",
             Enabled = true,
+            // The handler opens the file only for a WriteFiles tool — the fixture must say so.
+            Category = ToolCategory.WriteFiles,
             NativeTool = new NativeToolDefinition
             {
                 Function = new NativeToolFunction
@@ -100,6 +104,8 @@ public partial class ToolCallHandlerTests
             Name = "edit_file",
             DisplayName = "Edit File",
             Enabled = true,
+            // WriteFiles so the test exercises the Success gate, not the category gate.
+            Category = ToolCategory.WriteFiles,
             NativeTool = new NativeToolDefinition
             {
                 Function = new NativeToolFunction
@@ -233,6 +239,8 @@ public partial class ToolCallHandlerTests
             Name = "create_file",
             DisplayName = "Create File",
             Enabled = true,
+            // WriteFiles so the test exercises the Success gate, not the category gate.
+            Category = ToolCategory.WriteFiles,
             NativeTool = new NativeToolDefinition
             {
                 Function = new NativeToolFunction

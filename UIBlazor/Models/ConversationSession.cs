@@ -31,7 +31,13 @@ public class ConversationSession : BaseOptions
     private List<VisualChatMessage> Messages { get; set; } = [];
 
     /// <summary>
-    /// Gets or sets the timestamp when the conversation was created.
+    /// Дата начала сессии — дата её ПЕРВОГО сообщения, а не момент открытия чата.
+    /// <para>
+    /// Сессия создаётся при старте приложения (или по кнопке «новая»), а первое сообщение
+    /// может прийти через час — показывать в списке время открытия значило бы врать.
+    /// Ставится в <see cref="AddMessage"/> / <see cref="SetMessages"/> при появлении первого
+    /// сообщения; у загруженной из файла сессии приходит из JSON и не пересчитывается.
+    /// </para>
     /// </summary>
     public DateTime CreatedAt { get; set; } = DateTime.Now;
 
@@ -92,6 +98,12 @@ public class ConversationSession : BaseOptions
     {
         lock (_messagesLock)
         {
+            // Первое сообщение задаёт дату начала сессии (см. CreatedAt). Роль и IsTechnical
+            // не различаются намеренно: иначе заметка о ретрае, оказавшаяся первой, навсегда
+            // лишила бы сессию даты (следующие сообщения уже не «первые»).
+            if (Messages.Count == 0 && message is not null)
+                CreatedAt = message.Timestamp;
+
             Messages.Add(message);
             LastUpdated = DateTime.Now;
         }
@@ -186,6 +198,13 @@ public class ConversationSession : BaseOptions
     {
         lock (_messagesLock)
         {
+            // Сессия была пуста и получила историю — дата начала берётся из первого сообщения
+            // (тот же инвариант, что и в AddMessage). На непустой сессии (компрессия через
+            // CollapseMessages или замена списка) CreatedAt не трогается: дата начала
+            // переписки от переписывания не меняется.
+            if (Messages.Count == 0 && messages.Count > 0 && messages[0] is not null)
+                CreatedAt = messages[0].Timestamp;
+
             Messages = messages;
             LastUpdated = DateTime.Now;
         }

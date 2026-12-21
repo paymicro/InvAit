@@ -235,6 +235,22 @@ public partial class ChatServiceTests
         Assert.Equal("what I see", summary.FirstUserMessage);
     }
 
+    [Fact]
+    public async Task GetRecentSessionsAsync_SummaryCarriesTheFirstMessageDate()
+    {
+        // Дата в списке — дата первого сообщения, а не момент создания объекта сессии.
+        const string id = "session_2025-01-01T00:00:00";
+        var first = new DateTime(2026, 7, 8, 9, 10, 11);
+        var session = new ConversationSession { Id = id };
+        session.AddMessage(new VisualChatMessage { Content = "hello", Timestamp = first });
+        _sessionStoreMock.Setup(s => s.ListIdsAsync()).ReturnsAsync([id]);
+        _sessionStoreMock.Setup(s => s.LoadAsync(id)).ReturnsAsync(SessionLoadResult.Ok(JsonSerializer.Serialize(session)));
+
+        var summaries = await CreateChatService().GetRecentSessionsAsync(5);
+
+        Assert.Equal(first, Assert.Single(summaries).CreatedAt);
+    }
+
     // ───────────────────────────────────────────────────────────────────────
     //  Session loading
     // ───────────────────────────────────────────────────────────────────────

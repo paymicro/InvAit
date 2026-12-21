@@ -692,6 +692,11 @@ public class ChatService(
         if (existing != null)
         {
             existing.FirstUserMessage = preview;
+            // CreatedAt МУТАБЕЛЕН с тех пор, как стал датой первого сообщения: сессию могли
+            // открыть пустой (дата = момент открытия), потом удалить всё и написать заново.
+            // Кэш обязан следовать за сессией, иначе пикер покажет старую дату и
+            // отсортирует по ней.
+            existing.CreatedAt = session.CreatedAt;
         }
         else
         {
@@ -701,8 +706,10 @@ public class ChatService(
                 CreatedAt = session.CreatedAt,
                 FirstUserMessage = preview
             });
-            _recentSessionsCache = [.. _recentSessionsCache.OrderByDescending(s => s.CreatedAt)];
         }
+
+        // Пересортировка — для ОБЕИХ веток: обновлённая дата меняет порядок.
+        _recentSessionsCache = [.. _recentSessionsCache.OrderByDescending(s => s.CreatedAt)];
     }
 
     /// <summary>
