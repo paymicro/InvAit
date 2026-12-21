@@ -18,7 +18,7 @@ public partial class ChatServiceTests
         );
 
         // Act
-        await CreateChatService().ProcessStreamAsync(message, deltas, null, null, null, new CompletionsResult(), TestContext.Current.CancellationToken);
+        await CreateChatService().ProcessStreamAsync(message, deltas, null, null, new CompletionsResult(), TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Empty(message.Content);
@@ -36,7 +36,7 @@ public partial class ChatServiceTests
         );
 
         // Act
-        await CreateChatService().ProcessStreamAsync(message, deltas, null, null, null, new CompletionsResult(), TestContext.Current.CancellationToken);
+        await CreateChatService().ProcessStreamAsync(message, deltas, null, null, new CompletionsResult(), TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal("Hello World", message.Content);
@@ -54,7 +54,7 @@ public partial class ChatServiceTests
         );
 
         // Act
-        await CreateChatService().ProcessStreamAsync(message, deltas, null, null, null, new CompletionsResult(), TestContext.Current.CancellationToken);
+        await CreateChatService().ProcessStreamAsync(message, deltas, null, null, new CompletionsResult(), TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal("Response", message.Content);
@@ -71,19 +71,18 @@ public partial class ChatServiceTests
         );
 
         // Act
-        await CreateChatService().ProcessStreamAsync(message, deltas, null, null, null, new CompletionsResult(), TestContext.Current.CancellationToken);
+        await CreateChatService().ProcessStreamAsync(message, deltas, null, null, new CompletionsResult(), TestContext.Current.CancellationToken);
 
         // Assert - message.Model remains null when no provider is given
         Assert.Null(message.Model);
     }
 
     [Fact]
-    public async Task ProcessStreamAsync_CallsOnContentUpdate_WithEachDelta()
+    public async Task ProcessStreamAsync_AppliesEveryDeltaToContent()
     {
-        // Arrange - onContentUpdate is called with individual deltas for incremental parsing
-        // MessageParser.UpdateSegments handles accumulation internally via AppendToken
+        // Arrange - the content is accumulated by the service itself; there is no per-delta
+        // callback any more (the segment parser that consumed it is gone).
         var message = new VisualChatMessage();
-        var capturedContents = new List<string>();
         var deltas = CreateAsyncEnumerable(
             new ChatDelta { Content = "Hello" },
             new ChatDelta { Content = " World" },
@@ -91,14 +90,9 @@ public partial class ChatServiceTests
         );
 
         // Act
-        await CreateChatService().ProcessStreamAsync(message, deltas, capturedContents.Add, null, null, new CompletionsResult(), TestContext.Current.CancellationToken);
+        await CreateChatService().ProcessStreamAsync(message, deltas, null, null, new CompletionsResult(), TestContext.Current.CancellationToken);
 
-        // Assert - onContentUpdate receives individual deltas for incremental parsing
-        Assert.Equal(3, capturedContents.Count);
-        Assert.Equal("Hello", capturedContents[0]);
-        Assert.Equal(" World", capturedContents[1]);
-        Assert.Equal("!", capturedContents[2]);
-        // The message has the correct final content
+        // Assert
         Assert.Equal("Hello World!", message.Content);
     }
 
@@ -115,7 +109,7 @@ public partial class ChatServiceTests
 
         // Act
         await CreateChatService().ProcessStreamAsync(
-            message, deltas, null, null, null, capture, TestContext.Current.CancellationToken);
+            message, deltas, null, null, capture, TestContext.Current.CancellationToken);
 
         // Assert - the reported speed is better than "all 120 tokens took a whole second".
         // (Equal would mean the 1 s floor was applied: 120 / 1 = 120 = Tokens.)
@@ -145,7 +139,7 @@ public partial class ChatServiceTests
         // Act - snapshot values at the first onStateChange (Timings object is mutated
         // in place, so the VALUES must be copied, not the reference)
         await CreateChatService().ProcessStreamAsync(
-            message, deltas, null, null,
+            message, deltas, null,
             () =>
             {
                 if (midStreamTotalMs < 0 && message.Timings is { } t)
@@ -191,7 +185,7 @@ public partial class ChatServiceTests
         var deltas = CreateAsyncEnumerable(new ChatDelta { Content = "Answer" });
 
         // Act
-        await CreateChatService().ProcessStreamAsync(message, deltas, null, null, null, capture, TestContext.Current.CancellationToken);
+        await CreateChatService().ProcessStreamAsync(message, deltas, null, null, capture, TestContext.Current.CancellationToken);
 
         // Assert - finished badge keeps the full generation count, breakdown in ReasoningTokens
         Assert.Equal(100, message.Timings!.Tokens);
@@ -216,7 +210,6 @@ public partial class ChatServiceTests
         // Act
         await CreateChatService().ProcessStreamAsync(
             message, deltas,
-            onContentUpdate: _ => { },
             onToolCallsUpdate: _ => { },
             onStateChange: () => midStreamSnapshots.Add(message.Timings!.Tokens),
             capture,
@@ -238,7 +231,7 @@ public partial class ChatServiceTests
         var deltas = CreateAsyncEnumerable(new ChatDelta { Content = "Answer" });
 
         // Act
-        await CreateChatService().ProcessStreamAsync(message, deltas, null, null, null, capture, TestContext.Current.CancellationToken);
+        await CreateChatService().ProcessStreamAsync(message, deltas, null, null, capture, TestContext.Current.CancellationToken);
 
         // Assert - behavior identical to pre-split versions
         Assert.Equal(75, message.Timings!.Tokens);
@@ -261,7 +254,7 @@ public partial class ChatServiceTests
 
         // Act
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CreateChatService().ProcessStreamAsync(
-            message, deltas, null, null, null, new CompletionsResult(), cts.Token));
+            message, deltas, null, null, new CompletionsResult(), cts.Token));
 
         // Assert
         Assert.Equal("A", message.Content);

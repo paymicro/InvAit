@@ -21,7 +21,6 @@ builder.Services
     .AddScoped<ISkillService, SkillService>()
     .AddScoped<IRuleService, RuleService>()
     .AddScoped<IContextService, ContextService>()
-    .AddScoped<IMessageParser, MessageParser>()
     .AddScoped<IInternalExecutor, InternalExecutor>()
     .AddScoped<ISubAgentExecutor, AfSubAgentOrchestrator>()
     .AddScoped<BuiltInAgent>()

@@ -25,7 +25,7 @@ public interface IToolCallHandler
     /// <summary>
     /// Handles approval response from user.
     /// </summary>
-    Task HandleApprovalAsync(string segmentId, bool approved);
+    Task HandleApprovalAsync(string toolCallId, bool approved);
 
     /// <summary>
     /// Handles user answer for ask_user tool.

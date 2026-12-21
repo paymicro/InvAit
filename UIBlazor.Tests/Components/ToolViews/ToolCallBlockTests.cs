@@ -251,7 +251,7 @@ public class ToolCallBlockTests : BunitContext
     public async Task ApproveButton_InvokesOnApproval_WithTrue()
     {
         // Arrange
-        var received = default((string SegmentId, bool Approved));
+        var received = default((string ToolCallId, bool Approved));
         var call = CreateReadyCall(BuiltInToolEnum.ReadFiles);
         call.ApprovalStatus = ToolApprovalStatus.Pending;
 
@@ -271,7 +271,7 @@ public class ToolCallBlockTests : BunitContext
     public async Task RejectButton_InvokesOnApproval_WithFalse()
     {
         // Arrange
-        var received = default((string SegmentId, bool Approved));
+        var received = default((string ToolCallId, bool Approved));
         var call = CreateReadyCall(BuiltInToolEnum.ReadFiles);
         call.ApprovalStatus = ToolApprovalStatus.Pending;
 

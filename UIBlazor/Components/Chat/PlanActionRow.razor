@@ -1,0 +1,29 @@
+@*
+    Action row under the LAST message when it proposes a plan.
+
+    It is deliberately NOT part of the bubble: the plan is ordinary markdown the model wrote, and
+    the button is a control of the transcript, not something the assistant said. Same divider-row
+    geometry as the archive plaque and the retry note - the transcript keeps ONE visual language
+    for "this is not a turn".
+
+    Shown only for the last message: a plan that is already being implemented (or was abandoned)
+    must not offer the action again on every scroll back.
+*@
+<div class="divider-row plan-action-row">
+    <div class="divider-row-line">
+        <i class="fa-solid fa-clipboard-list" aria-hidden="true"></i>
+        <span class="divider-row-title">@SharedResource.ProposedPlan</span>
+    </div>
+    <div class="divider-row-actions">
+        <RadzenButton Text="@SharedResource.ExecutePlan"
+                      Icon="play_arrow"
+                      ButtonStyle="ButtonStyle.Primary"
+                      Size="ButtonSize.ExtraSmall"
+                      Click="@OnExecute" />
+    </div>
+</div>
+
+@code {
+    /// <summary>Starts the implementation of the plan above this row.</summary>
+    [Parameter] public EventCallback OnExecute { get; set; }
+}

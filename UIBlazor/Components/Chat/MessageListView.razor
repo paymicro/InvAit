@@ -36,12 +36,19 @@
                          IsLast="@(index == Messages.Count - 1)"
                          IsLoading="IsLoading"
                          OnToolApproval="OnToolApproval"
-                         OnExecutePlan="OnExecutePlan"
                          OnEdit="OnEdit"
                          OnCancelEdit="OnCancelEdit"
                          OnSaveEdit="OnSaveEdit"
                          OnDelete="OnDelete"
                          OnRegenerate="OnRegenerate" />
+    }
+
+    @* The plan action belongs to the TRANSCRIPT, not to a bubble: it is offered only for the
+       last message, because a plan that is already being implemented must not offer the action
+       again on every scroll back. *@
+    @if (LastMessageIsPlan)
+    {
+        <PlanActionRow @key="PlanActionKey" OnExecute="ExecuteLastPlanAsync" />
     }
 
     <div class="anchor"></div>
@@ -50,6 +57,9 @@
 @code {
     /// <summary>Stable key for the plaque: it must not be re-created when rows around it change.</summary>
     private const string HiddenGroupKey = "hidden-messages-group";
+
+    /// <summary>Stable key for the plan action row, for the same reason as the plaque's.</summary>
+    private const string PlanActionKey = "plan-action";
 
     private MessageWindowPlan? _plan;
 
@@ -66,8 +76,9 @@
 
     private string _sessionId = string.Empty;
 
-    /// <summary>Messages already prepared (segments/plan/display names). Never re-prepared:
-    /// <see cref="MessagePresentation.Prepare"/> would reset the user's "Show more" choice.</summary>
+    /// <summary>Messages already prepared (tool display names, initial expand state). Never
+    /// re-prepared: <see cref="MessagePresentation.Prepare"/> would reset the user's "Show more"
+    /// choice.</summary>
     private readonly HashSet<string> _prepared = [];
 
     [Parameter] public IReadOnlyList<VisualChatMessage> Messages { get; set; } = [];
@@ -79,7 +90,7 @@
 
     [Parameter] public bool IsCompressing { get; set; }
 
-    [Parameter] public EventCallback<(string MessageId, string SegmentId, bool Approved)> OnToolApproval { get; set; }
+    [Parameter] public EventCallback<(string MessageId, string ToolCallId, bool Approved)> OnToolApproval { get; set; }
     [Parameter] public EventCallback<VisualChatMessage> OnExecutePlan { get; set; }
     [Parameter] public EventCallback<VisualChatMessage> OnEdit { get; set; }
     [Parameter] public EventCallback<VisualChatMessage> OnCancelEdit { get; set; }
@@ -92,6 +103,19 @@
 
     /// <summary>Compression is not offered while the run or a compression is already in flight.</summary>
     private bool CanCompress => !IsLoading && !IsCompressing;
+
+    /// <summary>
+    /// True when the transcript ENDS with a plan and nothing is running. The action is offered
+    /// only then: a plan that is already being implemented (or was abandoned) must not offer the
+    /// action again on every scroll back, and a plan that is not the last word is not the one the
+    /// user is looking at.
+    /// </summary>
+    private bool LastMessageIsPlan
+        => !IsLoading && Messages.Count > 0 && Messages[^1].IsPlan;
+
+    /// <summary>The plan action always targets the LAST message - the one the row is drawn under.</summary>
+    private Task ExecuteLastPlanAsync()
+        => Messages.Count > 0 ? OnExecutePlan.InvokeAsync(Messages[^1]) : Task.CompletedTask;
 
     protected override void OnParametersSet()
     {
@@ -144,9 +168,9 @@
             _runActive ? _pinnedTailStart : null);
 
     /// <summary>
-    /// Prepares (segments, plan, tool display names) ONLY the messages the window renders. This is
-    /// the reason a 500-message session no longer costs anything at load: the untouched middle is
-    /// never processed until it is revealed.
+    /// Prepares (tool display names, initial expand state) ONLY the messages the window renders.
+    /// This is the reason a 500-message session no longer costs anything at load: the untouched
+    /// middle is never processed until it is revealed.
     /// </summary>
     private void PrepareMaterialised()
     {

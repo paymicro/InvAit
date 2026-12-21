@@ -29,9 +29,12 @@ calls mirrored, timings stamped, and the message **always closed** (`IsStreaming
 success, on cancellation and on failure. A message left streaming is filtered out of `BuildWire`
 and freezes on screen.
 
-Callbacks: `onContentUpdate` (new text for segment parsing), `onToolCallsUpdate` (calls are ready
-to render), `onStateChange` (something changed, re-render). `onStateChange` also fires for updates
-with no payload, which is how a reasoning-only delta reaches the UI.
+Callbacks: `onToolCallsUpdate` (calls are ready to render), `onStateChange` (something changed,
+re-render). `onStateChange` also fires for updates with no payload (a usage-only chunk, a legacy
+turn marker), where nothing else is rendered. A reasoning-only delta IS payload-bearing: it takes
+the normal path and reaches the UI through the same callback - that is the only signal it
+produces. There is no per-delta content callback: the service accumulates `Content` itself and the
+message renders straight from it.
 
 ### Timings of a turn
 

@@ -593,11 +593,6 @@ public sealed class AfSubAgentOrchestrator(
                 await chatService.ProcessStreamAsync(
                     turn,
                     chatService.GetTurnCompletionsAsync(run.Session, turn, run.Tools, capture, run.Token),
-                    onContentUpdate: _ =>
-                    {
-                        run.Touch(turn);
-                        Materialize();
-                    },
                     onToolCallsUpdate: toolCalls =>
                     {
                         // Same objects: the results render live on this turn message.

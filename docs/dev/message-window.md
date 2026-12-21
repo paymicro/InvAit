@@ -16,7 +16,7 @@ centres, all of them linear in the message count and all of them on the **single
 |----------------|-------|---------------|
 | One synchronous `BuildRenderTree` pass over the whole transcript, one `ChatMessageView` per message | `MessageListView` | There is no `await` inside the pass. The renderer never yields, so the browser never gets a slice to answer the watchdog. |
 | One JS interop per markdown block: `marked.parse` of the full text plus an `innerHTML` replacement | `MarkdownBlock` | Every hop is a cross-context call; the interop queue drains sequentially, so 500 blocks are 500 serialised round trips behind one render. |
-| Eager presentation preparation over the whole history at load: `<plan>` regex, segment building, tool display-name resolution | `MessagePresentation` | Pure CPU on the same thread, paid *before* the first paint of a session that the user may only scroll to the bottom of. |
+| Eager presentation preparation over the whole history at load: tool display-name resolution, initial expand state | `MessagePresentation` | Pure CPU on the same thread, paid *before* the first paint of a session that the user may only scroll to the bottom of. |
 
 The three multiply. Windowing removes the first and third outright and removes the second for
 every folded message, because a message that is not in the plan is never a component in the tree.
@@ -325,8 +325,8 @@ next run pays for it.
 
 ## One visual language for "this is not a turn"
 
-The plaque and the retry note are the two controls in the transcript that are *not* conversation
-bubbles, and they share one set of classes (`wwwroot/css/app.css`):
+The plaque, the retry note and the plan action row are the three controls in the transcript that
+are *not* conversation bubbles, and they share one set of classes (`wwwroot/css/app.css`):
 
 ```mermaid
 flowchart LR
@@ -336,14 +336,49 @@ flowchart LR
     D --> A[divider-row-actions]
     P[HiddenMessagesPlaque] --> D
     N[retry note in ChatMessageView] --> D
+    R[PlanActionRow] --> D
 ```
 
-- The plaque folds a hidden stretch of history; the note reports a transport event. Same geometry,
-  different content - a second visual language for "not a bubble" would make both read as content.
-- The action slot is the same: "show earlier" on the plaque, "dismiss" on the note. A note has no
-  edit/regenerate, so the shared message action bar is suppressed for it (`!Message.IsTechnical`)
-  and a lone cross under a divider would read as a stray button.
-- `divider-row--warning` is the only difference: the note's icon and title carry the severity.
+- The plaque folds a hidden stretch of history; the note reports a transport event; the plan row
+offers to start implementing the plan above it. Same geometry, different content - a second
+visual language for "not a bubble" would make all three read as content.
+- The action slot is the same: "show earlier" (and "compress history") on the plaque, "dismiss"
+on the note, "execute plan" on the plan row. A note has no edit/regenerate, so the shared message
+action bar is suppressed for it (`!Message.IsTechnical`) and a lone cross under a divider would
+read as a stray button.
+- Geometry and the action slot are the shared part; each control carries its own accent:
+`divider-row--warning` for the note's severity, `.hidden-messages-plaque` (`--rz-info`),
+`.plan-action-row` (`--rz-primary-light`).
+
+## The plan action row
+
+A message that proposes a plan is ordinary markdown; the only signal is an `<implementPlan />`
+marker (`PlanMarker` owns its shape, and the prompt asks for it on its own line at the end of the
+message). The action that starts the implementation is a `PlanActionRow` **under the last
+message**, not a block inside the bubble:
+
+- **Only for the last message.** A plan that is already being implemented, or was abandoned, must
+not offer the action again on every scroll back. `LastMessageIsPlan` also requires `!IsLoading` -
+a run in flight owns the transcript and the plan is not the last word yet. The message must also
+be an assistant one (`VisualChatMessage.IsPlan`): a user message that quotes the marker is not a
+proposal, and the user bubble does not strip it.
+- **The marker is stripped at render (`MessageContent`), never at storage.** It stays in `Content`,
+so the wire history carries it and the model sees its own convention on the next turn. While the
+text still streams a marker cut by the chunk boundary is dropped too
+(`PlanMarker.Strip(..., dropIncompleteTail)`), otherwise it would flash as text for the few tokens
+it takes to arrive. The scan is context-free: a marker quoted inside a fenced code block or in
+prose is treated like a real one - the prompt asks for its own line, and a model that forgets the
+line break is more common than a message that documents the marker.
+- **A plan always opens expanded.** `MessagePresentation.Prepare` sets `IsExpanded` to
+`IsPlan || IsShortMessage(Content)`, so a long plan would otherwise start collapsed behind
+"Show more" while the action that starts it sits right under the bubble.
+- **The action flips the mode and sends a fixed prompt.** `ExecutePlanAsync` sets
+`Session.Mode = AppMode.Agent` and sends `"Implement the plan."`; the plan text itself is not
+re-sent, because it is already the last assistant message in the history. The row is offered only
+while `!IsLoading`, so the write cannot race a run.
+- **There is no second copy of the text.** The old `<plan>…</plan>` pair had a regex extract the
+body into `PlanContent` and a segment parser cut the stream around it; both are gone, together with
+`ContentSegment`/`SegmentType`/`MessageParser` - a segment that is always markdown is not a segment.
 
 ## Related
 

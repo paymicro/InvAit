@@ -159,7 +159,7 @@
 
 @code {
     [Parameter] public ToolCall ToolCall { get; set; } = null!;
-    [Parameter] public EventCallback<(string SegmentId, bool Approved)> OnApproval { get; set; }
+    [Parameter] public EventCallback<(string ToolCallId, bool Approved)> OnApproval { get; set; }
     /// <summary>
     /// When set (e.g. by SubAgentView), overrides the DI-injected ToolCallHandler.
     /// ask_user answers are routed to this handler.

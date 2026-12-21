@@ -110,7 +110,7 @@ public class ChatServiceCompressionTests
         await ConsumeAsync(service.CompressSessionAsync(new CompletionsResult(), TestContext.Current.CancellationToken));
 
         // Assert: one LLM call, the summary IS the message in the middle of the history and it
-        // carries render segments (an assistant message without them renders as an empty bubble).
+        // carries content - an assistant message renders straight from Content.
         Assert.Equal(1, gateway.Calls);
         var messages = service.Session.GetMessagesSnapshot();
         Assert.Equal(7, messages.Count);
@@ -118,7 +118,6 @@ public class ChatServiceCompressionTests
         var summary = messages[3];
         Assert.Equal(ChatMessageRole.Assistant, summary.Role);
         Assert.Contains("## Goal", summary.Content);
-        Assert.NotEmpty(summary.Segments);
 
         // The summary is an Assistant message WITH content, i.e. indistinguishable from an answer
         // unless it is marked. Reading "what did the agent say" would otherwise be able to return

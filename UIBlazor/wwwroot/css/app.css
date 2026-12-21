@@ -339,12 +339,13 @@ code.hljs {
     box-shadow: 0 -10px 15px rgba(0, 0, 0, 0.2);
 }
 
-/* ── Divider rows: the archive plaque and the technical note ─────────────────
-   Both are NOT conversation bubbles: they are thin dividers between bubbles, so the
-   reader never mistakes them for content the model produced. One style, two contents:
+/* ── Divider rows: the archive plaque, the technical note and the plan action ──
+   All three are NOT conversation bubbles: they are thin dividers between bubbles, so the
+   reader never mistakes them for content the model produced. One style, three contents:
    the plaque folds a hidden stretch of history, the note reports a transport event
-   (a retry). Keeping them identical is the point - the transcript must not grow a
-   second visual language for "this is not a turn". */
+   (a retry), the plan action offers to start implementing the plan above it. Keeping them
+   identical is the point - the transcript must not grow a second visual language for
+   "this is not a turn". */
 .divider-row {
     display: flex;
     flex-wrap: nowrap;
@@ -415,13 +416,17 @@ code.hljs {
     border-color: var(--rz-info);
 }
 
-.plan-box {
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-    transition: transform 0.2s;
+/* ── Plan action row ───────────────────────────────────────────────────────────
+   Sits under the LAST message when it proposes a plan. The plan itself is ordinary
+   markdown inside the bubble - there is no second render of the same text. */
+.plan-action-row {
+    /* Layout comes from .divider-row; this class exists for the component's own hooks. */
+    border-color: var(--rz-primary-light);
 }
 
-    .plan-box:hover {
-        transform: translateY(-2px);
+    .plan-action-row .divider-row-title,
+    .plan-action-row > .divider-row-line > i {
+        color: var(--rz-primary-light);
     }
 
 .tool-call-block {

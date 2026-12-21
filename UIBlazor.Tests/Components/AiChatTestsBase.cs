@@ -32,7 +32,6 @@ public abstract class AiChatTestsBase : BunitContext
     protected readonly Mock<IProfileManager> MockProfileManager;
     protected readonly Mock<ICommonSettingsProvider> MockCommonSettings;
     protected readonly Mock<IVsBridge> MockVsBridge;
-    protected readonly Mock<IMessageParser> MockMessageParser;
     protected readonly Mock<IJSRuntime> MockJsRuntime;
     protected readonly Mock<IToolCallHandler> MockToolCallHandler;
     protected readonly ConversationSession Session;
@@ -47,7 +46,6 @@ public abstract class AiChatTestsBase : BunitContext
         MockProfileManager = new Mock<IProfileManager>();
         MockCommonSettings = new Mock<ICommonSettingsProvider>();
         MockVsBridge = new Mock<IVsBridge>();
-        MockMessageParser = new Mock<IMessageParser>();
         MockJsRuntime = new Mock<IJSRuntime>();
         MockToolCallHandler = new Mock<IToolCallHandler>();
 
@@ -102,7 +100,6 @@ public abstract class AiChatTestsBase : BunitContext
         Services.AddSingleton(MockProfileManager.Object);
         Services.AddSingleton(MockCommonSettings.Object);
         Services.AddSingleton(MockVsBridge.Object);
-        Services.AddSingleton(MockMessageParser.Object);
         Services.AddSingleton(MockJsRuntime.Object);
         Services.AddSingleton(new UiErrorLogger(new Mock<IJSRuntime>().Object));
         Services.AddSingleton(new Mock<ILogger<AiChat>>().Object);
@@ -222,13 +219,12 @@ public abstract class AiChatTestsBase : BunitContext
         MockChatService.Setup(x => x.ProcessStreamAsync(
                 It.IsAny<VisualChatMessage>(),
                 It.IsAny<IAsyncEnumerable<ChatDelta>>(),
-                It.IsAny<Action<string>?>(),
                 It.IsAny<Action<List<ToolCall>>>(),
                 It.IsAny<Action?>(),
                 It.IsAny<CompletionsResult>(),
                 It.IsAny<CancellationToken>()))
             .Returns(async (VisualChatMessage msg, IAsyncEnumerable<ChatDelta> deltas,
-                Action<string>? onContent, Action<List<ToolCall>>? onTools, Action? onState,
+                Action<List<ToolCall>>? onTools, Action? onState,
                 CompletionsResult capture, CancellationToken ct) =>
             {
                 msg.IsStreaming = true;
@@ -239,7 +235,6 @@ public abstract class AiChatTestsBase : BunitContext
                         if (delta.Content is not null)
                         {
                             msg.Content += delta.Content;
-                            onContent?.Invoke(delta.Content);
                         }
 
                         if (delta.ToolCalls is { Count: > 0 })
@@ -301,14 +296,12 @@ public abstract class AiChatTestsBase : BunitContext
             .Setup(x => x.ProcessStreamAsync(
                 It.IsAny<VisualChatMessage>(),
                 It.IsAny<IAsyncEnumerable<ChatDelta>>(),
-                It.IsAny<Action<string>?>(),
                 It.IsAny<Action<List<ToolCall>>>(),
                 It.IsAny<Action?>(),
                 It.IsAny<CompletionsResult>(),
                 It.IsAny<CancellationToken>()))
             .Returns(async (VisualChatMessage message,
                 IAsyncEnumerable<ChatDelta> deltas,
-                Action<string>? onContentUpdate,
                 Action<List<ToolCall>>? onToolCallsUpdate,
                 Action? onStateChange,
                 CompletionsResult resultCapture,
@@ -322,7 +315,6 @@ public abstract class AiChatTestsBase : BunitContext
                         if (delta.Content is not null)
                         {
                             message.Content += delta.Content;
-                            onContentUpdate?.Invoke(delta.Content);
                         }
 
                         onStateChange?.Invoke();

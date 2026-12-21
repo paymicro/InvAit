@@ -232,7 +232,7 @@ public class AfTransportAbortTests
         public event Action<string>? ApprovalResolved;
         public void PrepareToolsForApprovals(List<UIBlazor.Services.Models.ToolCall> toolCalls) { }
         public Task ProcessToolCallsAsync(List<UIBlazor.Services.Models.ToolCall> toolCalls, Shared.Contracts.AppMode appMode, CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task HandleApprovalAsync(string segmentId, bool approved) => Task.CompletedTask;
+        public Task HandleApprovalAsync(string toolCallId, bool approved) => Task.CompletedTask;
         public Task HandleAskUserAnswerAsync(string toolCallId, string answer) => Task.CompletedTask;
         public void CancelPendingApprovals() { }
     }

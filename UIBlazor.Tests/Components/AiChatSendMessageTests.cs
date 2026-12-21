@@ -141,7 +141,6 @@ public class AiChatSendMessageTests : AiChatTestsBase
         MockChatService.Setup(x => x.ProcessStreamAsync(
                 It.IsAny<VisualChatMessage>(),
                 It.IsAny<IAsyncEnumerable<ChatDelta>>(),
-                It.IsAny<Action<string>?>(),
                 It.IsAny<Action<List<ToolCall>>>(),
                 It.IsAny<Action?>(),
                 It.IsAny<CompletionsResult>(),

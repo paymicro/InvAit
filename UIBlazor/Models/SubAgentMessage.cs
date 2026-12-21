@@ -549,12 +549,8 @@ public class SubAgentMessage
     ///   no new approvals can arrive after the sub-agent loop exits.
     ///   The handler also holds a reference to <c>IToolManager</c> which we can release.</item>
     /// <item><b>PendingToolCallId</b> — only relevant while the sub-agent is running.</item>
-    /// <item><b>Segments</b> in each message — <c>ContentSegment</c> objects contain
-    ///   <c>StringBuilder</c>, <c>Dictionary</c>, and <c>List&lt;string&gt;</c> used only
-    ///   during streaming. <c>SubAgentView</c> renders via <c>msg.Content</c> directly,
-    ///   not via <c>Segments</c>.</item>
     /// <item><b>Transient flags</b> (<c>IsShouldRender</c>, <c>IsStreaming</c>,
-    ///   <c>TempContent</c>, <c>DisplayContent</c>) — no longer needed after completion.</item>
+    ///   <c>TempContent</c>) — no longer needed after completion.</item>
     /// </list>
     ///
     /// What is PRESERVED (needed for UI display when user expands the sub-agent):
@@ -591,16 +587,11 @@ public class SubAgentMessage
         _pauseGate.Dispose();
 
         // Clean up heavy per-message transient data.
-        // Segments are used only by MessageContent.razor (main chat), not by SubAgentView.
-        // SubAgentView renders Content/ReasoningContent/ToolCalls directly.
         ForEachMessage(msg =>
         {
-            msg.Segments.Clear();
             msg.IsShouldRender = false;
             msg.IsStreaming = false;
             msg.TempContent = string.Empty;
-            msg.DisplayContent = null;
-            msg.PlanContent = null;
         });
     }
 }

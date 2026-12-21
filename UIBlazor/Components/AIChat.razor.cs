@@ -42,7 +42,6 @@ public partial class AiChat : RadzenComponent
     [Inject] private ICommonSettingsProvider CommonSettingsProvider { get; set; } = null!;
     [Inject] private IVsBridge VsBridge { get; set; } = null!;
     [Inject] private IJSRuntime JsRuntime { get; set; } = null!;
-    [Inject] private IMessageParser MessageParser { get; set; } = null!;
     [Inject] private ILogger<AiChat> Logger { get; set; } = null!;
     [Inject] private IRetryHandler RetryHandler { get; set; } = null!;
     [Inject] private IToolCallHandler ToolCallHandler { get; set; } = null!;
@@ -441,11 +440,6 @@ public partial class AiChat : RadzenComponent
                 await ChatService.ProcessStreamAsync(
                     turnMessage,
                     ChatService.GetTurnCompletionsAsync(runSession, turnMessage, null, capture, runToken),
-                    onContentUpdate: content =>
-                    {
-                        MessageParser.UpdateSegments(content, turnMessage);
-                        Refresh();
-                    },
                     onToolCallsUpdate: toolCalls =>
                     {
                         turnMessage.ToolCalls = toolCalls;
@@ -494,7 +488,6 @@ public partial class AiChat : RadzenComponent
                     continue;
                 }
 
-                ParsePlan(turnMessage);
                 turnMessage.IsShouldRender = true;
                 await InvokeAsync(StateHasChanged);
                 return turnMessage;
@@ -670,7 +663,6 @@ public partial class AiChat : RadzenComponent
     {
         _isCompressing = true;
         var assistantMessage = VisualChatMessage.CreateStreaming("## ♻ \n\n");
-        MessageParser.UpdateSegments(assistantMessage.Content, assistantMessage);
         session.AddMessage(assistantMessage);
         await InvokeAsync(StateHasChanged);
 
@@ -681,7 +673,6 @@ public partial class AiChat : RadzenComponent
             await ChatService.ProcessStreamAsync(
                  assistantMessage,
                  ChatService.CompressSessionAsync(session, completions, cancellationToken),
-                 onContentUpdate: content => MessageParser.UpdateSegments(content, assistantMessage),
                  onToolCallsUpdate: toolCalls =>
                  {
                      assistantMessage.ToolCalls = toolCalls;
@@ -695,10 +686,9 @@ public partial class AiChat : RadzenComponent
                  completions,
                  cancellationToken);
 
-            // Сегменты больше не достраиваются пачкой по всей истории: транскрипт окнирован, каждое
-            // сообщение готовится лениво при первой материализации (MessageListView ->
+            // Каждое сообщение готовится лениво при первой материализации (MessageListView ->
             // MessagePresentation.Prepare). Полный проход здесь был ещё одним блокирующим циклом
-            // на WASM-потоке, а fallback-рендер по Content всё равно снимает риск пустого пузыря.
+            // на WASM-потоке.
 
             // Компрессия вставляет саммари на место сжатой середины истории; служебный
             // пузырь «♻», в который стримилось саммари, больше не нужен — иначе в конце чата
@@ -751,7 +741,6 @@ public partial class AiChat : RadzenComponent
         if (string.IsNullOrEmpty(message.Content))
         {
             message.Content = "Cancelled by user...";
-            MessageParser.UpdateSegments(message.Content, message);
         }
 
         if (message.ToolCalls is { Count: > 0 })
@@ -808,15 +797,13 @@ public partial class AiChat : RadzenComponent
         if (!retryable || retryCount >= maxRetries)
         {
             // Финал: перезаписываем контент текстом ошибки. При ретраебельной ошибке контент
-            // НЕ трогаем — сообщение будет удалено перед retry, перезапись + перестройка
-            // сегментов здесь была бы мёртвой работой (и затирала бы частичный ответ модели).
+            // НЕ трогаем — сообщение будет удалено перед retry, перезапись здесь была бы мёртвой
+            // работой (и затирала бы частичный ответ модели).
             // The attempt counter is only meaningful when the budget was actually spent; a
             // permanent failure reports the reason alone ("[1/10]" would claim nine attempts).
             message.Content = retryable
                 ? $"Error: {ex.Message} [{retryCount}/{maxRetries}]"
                 : $"Error: {ex.Message}";
-            message.Segments.Clear();
-            MessageParser.UpdateSegments(message.Content, message);
             // Tool calls of the abandoned turn still need an answer for the wire history.
             EnsureToolResults(message.ToolCalls);
             // The error text is part of the history: persist it now, not only on the next run.
@@ -943,20 +930,17 @@ public partial class AiChat : RadzenComponent
     }
 
 
-    private static void ParsePlan(VisualChatMessage message)
-        => MessagePresentation.ApplyPlan(message);
-
     private async Task ExecutePlanAsync(VisualChatMessage message)
     {
-        if (!message.HasPlan) return;
+        if (!message.IsPlan) return;
 
         ChatService.Session.Mode = AppMode.Agent;
         await SendMessageAsync("Implement the plan.");
     }
 
-    private Task HandleToolApprovalAsync((string MessageId, string SegmentId, bool Approved) args)
+    private Task HandleToolApprovalAsync((string MessageId, string ToolCallId, bool Approved) args)
     {
-        return ToolCallHandler.HandleApprovalAsync(args.SegmentId, args.Approved);
+        return ToolCallHandler.HandleApprovalAsync(args.ToolCallId, args.Approved);
     }
 
     /// <summary>Short messages open expanded, long ones start collapsed behind "Show more".</summary>
@@ -1034,8 +1018,8 @@ public partial class AiChat : RadzenComponent
 
         // No history walk here anymore: the transcript is windowed and every message is prepared
         // lazily on its first materialisation (MessageListView -> MessagePresentation). A full pass
-        // over 500 messages (plan regex + segment building) on this path was one of the blocks that
-        // made the WebView2 watchdog kill the renderer.
+        // over 500 messages on this path was one of the blocks that made the WebView2 watchdog
+        // kill the renderer.
         _messagesSnapshot = null;
         InvokeAsync(StateHasChanged);
     }
@@ -1199,11 +1183,7 @@ public partial class AiChat : RadzenComponent
     private async Task OnSaveEditAsync(VisualChatMessage message)
     {
         message.Content = message.TempContent;
-        message.Segments.Clear();
-        MessageParser.UpdateSegments(message.Content, message);
         message.IsEditing = false;
-
-        ParsePlan(message);
 
         ChatService.Session.UpdateMessage(message.Id, message.Content);
         await ChatService.SaveSessionAsync();

@@ -26,35 +26,13 @@
             </Details>
         }
 
-        // An assistant message may carry Content WITHOUT render segments (compression summary,
-        // restored/edited history). Segments are the primary render source, but an empty segment
-        // list must not turn real content into an empty bubble.
-        if (Message.Segments.Count == 0)
+        // The message text is rendered ONCE, straight from Content. The plan marker is the only
+        // thing removed: it is a signal for the UI, not prose, and while the text still streams a
+        // marker cut by the chunk boundary is dropped too instead of flashing as text.
+        if (!string.IsNullOrEmpty(Message.Content))
         {
-            if (!string.IsNullOrEmpty(Message.Content))
-            {
-                <MarkdownBlock Content="@Message.Content" IsStreaming="@Message.IsStreaming" />
-            }
-        }
-        else
-        {
-            // Only the segment whose text is STILL GROWING may be gated. A closed segment is the
-            // exact case that used to freeze: the model stops writing text and starts emitting
-            // tool calls, the segment is closed (its text never changes again) while the MESSAGE is
-            // still streaming - so IsStreaming stayed true, the gate never opened and the last
-            // chunk of the markdown never reached the DOM until the whole run finished.
-            var growingSegment = Message.IsStreaming
-                ? Message.Segments.LastOrDefault(s => s.Type is SegmentType.Markdown && !s.IsClosed)
-                : null;
-
-            foreach (var segment in Message.Segments)
-            {
-                if (segment.Type is SegmentType.Markdown)
-                {
-                    <MarkdownBlock @key="segment.Id" Content="@segment.CurrentLine.ToString()"
-                                   IsStreaming="@ReferenceEquals(segment, growingSegment)" />
-                }
-            }
+            <MarkdownBlock Content="@PlanMarker.Strip(Message.Content, Message.IsStreaming)"
+                           IsStreaming="@Message.IsStreaming" />
         }
 
         if (Message.ToolCalls is not null)
@@ -71,10 +49,10 @@
 
 @code {
     [Parameter] public VisualChatMessage Message { get; set; } = new();
-    [Parameter] public EventCallback<(string MessageId, string SegmentId, bool Approved)> OnToolApproval { get; set; }
+    [Parameter] public EventCallback<(string MessageId, string ToolCallId, bool Approved)> OnToolApproval { get; set; }
 
-    private async Task OnToolApprovalHandler((string SegmentId, bool Approved) args)
+    private async Task OnToolApprovalHandler((string ToolCallId, bool Approved) args)
     {
-        await OnToolApproval.InvokeAsync((Message.Id, args.SegmentId, args.Approved));
+        await OnToolApproval.InvokeAsync((Message.Id, args.ToolCallId, args.Approved));
     }
 }

@@ -95,7 +95,7 @@ public interface IChatService : IDisposable
 
     /// <summary>
     /// Wrapper over the <seealso cref="ChatDelta"/> stream: applies the deltas of exactly ONE
-    /// LLM turn to the given message, raises the content/state callbacks, counts tokens and
+    /// LLM turn to the given message, raises the state callbacks, counts tokens and
     /// ALWAYS closes the message (<c>IsStreaming = false</c> + final timings), cancellation and
     /// failure included.
     /// <para>
@@ -105,14 +105,12 @@ public interface IChatService : IDisposable
     /// </summary>
     /// <param name="message">Сообщение с которым работаем</param>
     /// <param name="deltas">Функция получения <seealso cref="ChatDelta"/></param>
-    /// <param name="onContentUpdate">Обновление <see cref="VisualChatMessage.Content"/></param>
     /// <param name="onStateChange">Внесены изменения в <see cref="VisualChatMessage"/></param>
     /// <param name="resultCapture">Контейнер для состояния LLM-вызова (accumulated tool calls, usage и т.д.)</param>
     Task ProcessStreamAsync(
         VisualChatMessage message,
         IAsyncEnumerable<ChatDelta> deltas,
-        Action<string>? onContentUpdate,
-        Action<List<ToolCall>> onToolCallsUpdate,
+        Action<List<ToolCall>>? onToolCallsUpdate,
         Action? onStateChange,
         CompletionsResult resultCapture,
         CancellationToken cancellationToken);

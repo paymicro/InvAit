@@ -549,11 +549,11 @@
     /// Handles approval for tool calls inside the sub-agent conversation.
     /// Routes to the sub-agent's own ToolCallHandler (isolated from the main agent's handler).
     /// </summary>
-    private async Task HandleSubAgentApproval((string SegmentId, bool Approved) args)
+    private async Task HandleSubAgentApproval((string ToolCallId, bool Approved) args)
     {
         var handler = SubAgent.ToolCallHandler;
         if (handler is not null)
-            await handler.HandleApprovalAsync(args.SegmentId, args.Approved);
+            await handler.HandleApprovalAsync(args.ToolCallId, args.Approved);
     }
 
     protected override void Dispose(bool disposing)

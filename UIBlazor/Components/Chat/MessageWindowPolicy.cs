@@ -145,8 +145,8 @@ public static class MessageWindowPolicy
     }
 
     /// <summary>
-    /// Messages the render plan materialises, as real indices. Used to prepare (segments, plan
-    /// extraction, tool display names) ONLY what is about to be rendered - the whole point of the
+    /// Messages the render plan materialises, as real indices. Used to prepare (tool display
+    /// names, initial expand state) ONLY what is about to be rendered - the whole point of the
     /// window is that the rest of the history costs nothing until it is revealed.
     /// </summary>
     public static IEnumerable<int> MaterialisedIndices(MessageWindowPlan plan)

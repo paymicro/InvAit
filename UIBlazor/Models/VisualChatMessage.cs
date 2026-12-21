@@ -17,16 +17,6 @@ public class VisualChatMessage
     /// </summary>
     public string Content { get; set; } = string.Empty;
 
-    [JsonIgnore]
-    public List<ContentSegment> Segments { get; } = [];
-
-    /// <summary>
-    /// Gets or sets the content of the message for display in the UI.
-    /// If null, Content is used.
-    /// </summary>
-    [JsonIgnore]
-    public string? DisplayContent { get; set; }
-
     /// <summary>
     /// Gets or sets the content of the Reasoning message. Aka Think block.
     /// </summary>
@@ -114,16 +104,19 @@ public class VisualChatMessage
     public bool IsExpanded { get; set; }
 
     /// <summary>
-    /// Extracted plan content if any.
+    /// True when the message proposes a plan, i.e. carries the <see cref="PlanMarker"/> marker.
+    /// <para>
+    /// Computed from <see cref="Content"/> on every read instead of being stored: the marker is
+    /// part of the text the model sent, so the flag cannot drift from it and needs no field in the
+    /// session file. The plan itself is ordinary markdown - there is no second copy of the text.
+    /// </para>
+    /// <para>
+    /// Assistant only: a user message that quotes the marker is not a proposal, and the user
+    /// bubble does not strip it - it would show the tag and offer to start an Agent run.
+    /// </para>
     /// </summary>
     [JsonIgnore]
-    public string? PlanContent { get; set; }
-
-    /// <summary>
-    /// Whether this message contains a plan.
-    /// </summary>
-    [JsonIgnore]
-    public bool HasPlan => !string.IsNullOrEmpty(PlanContent);
+    public bool IsPlan => Role == ChatMessageRole.Assistant && PlanMarker.IsPresent(Content);
 
     [JsonIgnore]
     public int RetryCountdown { get; set; }

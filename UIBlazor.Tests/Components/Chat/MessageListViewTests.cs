@@ -286,4 +286,100 @@ public class MessageListViewTests : BunitContext
     }
 
     #endregion
+
+    #region Plan action row
+
+    [Fact]
+    public void ShouldShowPlanActionRow_WhenLastMessageIsPlan()
+    {
+        // Arrange
+        var messages = BuildHistory(4);
+        messages[^1].Role = ChatMessageRole.Assistant;
+        messages[^1].Content = "1. Step one\n2. Step two\n\n<implementPlan />";
+
+        // Act
+        var cut = Render<MessageListView>(parameters => parameters
+            .Add(p => p.Messages, messages)
+            .Add(p => p.SessionId, "session-a"));
+
+        // Assert - the action is a transcript row, not part of the bubble.
+        var row = cut.Find(".plan-action-row");
+        Assert.Contains(SharedResource.ProposedPlan, row.TextContent);
+        Assert.Contains(SharedResource.ExecutePlan, row.TextContent);
+        Assert.Empty(cut.FindAll(".rz-chat-message .plan-action-row"));
+    }
+
+    [Fact]
+    public void ShouldNotShowPlanActionRow_WhenPlanIsNotLast()
+    {
+        // Arrange - the plan was already answered: offering the action again on every scroll
+        // back would be a stale control.
+        var messages = BuildHistory(4);
+        messages[2].Role = ChatMessageRole.Assistant;
+        messages[2].Content = "1. Step one\n\n<implementPlan />";
+
+        // Act
+        var cut = Render<MessageListView>(parameters => parameters
+            .Add(p => p.Messages, messages)
+            .Add(p => p.SessionId, "session-a"));
+
+        // Assert
+        Assert.Empty(cut.FindAll(".plan-action-row"));
+    }
+
+    [Fact]
+    public void ShouldNotShowPlanActionRow_WhenNoPlan()
+    {
+        // Arrange
+        var messages = BuildHistory(4);
+
+        // Act
+        var cut = Render<MessageListView>(parameters => parameters
+            .Add(p => p.Messages, messages)
+            .Add(p => p.SessionId, "session-a"));
+
+        // Assert
+        Assert.Empty(cut.FindAll(".plan-action-row"));
+    }
+
+    [Fact]
+    public void ShouldNotShowPlanActionRow_WhileLoading()
+    {
+        // Arrange - a run in flight owns the transcript: the plan is not the last word yet.
+        var messages = BuildHistory(4);
+        messages[^1].Role = ChatMessageRole.Assistant;
+        messages[^1].Content = "1. Step one\n\n<implementPlan />";
+
+        // Act
+        var cut = Render<MessageListView>(parameters => parameters
+            .Add(p => p.Messages, messages)
+            .Add(p => p.SessionId, "session-a")
+            .Add(p => p.IsLoading, true));
+
+        // Assert
+        Assert.Empty(cut.FindAll(".plan-action-row"));
+    }
+
+    [Fact]
+    public async Task PlanActionRow_Click_PassesLastMessageToCallback()
+    {
+        // Arrange
+        var messages = BuildHistory(4);
+        messages[^1].Role = ChatMessageRole.Assistant;
+        messages[^1].Content = "1. Step one\n\n<implementPlan />";
+        VisualChatMessage? received = null;
+
+        var cut = Render<MessageListView>(parameters => parameters
+            .Add(p => p.Messages, messages)
+            .Add(p => p.SessionId, "session-a")
+            .Add(p => p.OnExecutePlan, EventCallback.Factory.Create<VisualChatMessage>(this, m => received = m)));
+
+        // Act
+        await cut.InvokeAsync(() => cut.Find(".plan-action-row button").Click());
+
+        // Assert
+        Assert.Same(messages[^1], received);
+    }
+
+    #endregion
 }

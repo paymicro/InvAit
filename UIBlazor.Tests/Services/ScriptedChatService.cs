@@ -404,13 +404,12 @@ internal sealed class RecordingChatService(IChatService inner) : IChatService
     public Task ProcessStreamAsync(
         VisualChatMessage message,
         IAsyncEnumerable<ChatDelta> deltas,
-        Action<string>? onContentUpdate,
-        Action<List<ToolCall>> onToolCallsUpdate,
+        Action<List<ToolCall>>? onToolCallsUpdate,
         Action? onStateChange,
         CompletionsResult resultCapture,
         CancellationToken cancellationToken)
         => inner.ProcessStreamAsync(
-            message, deltas, onContentUpdate, onToolCallsUpdate, onStateChange, resultCapture, cancellationToken);
+            message, deltas, onToolCallsUpdate, onStateChange, resultCapture, cancellationToken);
 
     public IAsyncEnumerable<ChatDelta> GetCompletionsAsync(CompletionsResult resultCapture, CancellationToken cancellationToken)
         => inner.GetCompletionsAsync(resultCapture, cancellationToken);

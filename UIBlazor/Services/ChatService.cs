@@ -231,7 +231,6 @@ public class ChatService(
     public async Task ProcessStreamAsync(
         VisualChatMessage message,
         IAsyncEnumerable<ChatDelta> deltas,
-        Action<string>? onContentUpdate,
         Action<List<ToolCall>>? onToolCallsUpdate,
         Action? onStateChange,
         CompletionsResult resultCapture,
@@ -284,7 +283,6 @@ public class ChatService(
                 {
                     response.Append(delta.Content);
                     message.Content = response.ToString();
-                    onContentUpdate?.Invoke(delta.Content);
                 }
 
                 if (delta.ToolCalls is { Count: > 0 } && resultCapture.AccumulatedToolCalls is not null)
@@ -372,11 +370,6 @@ public class ChatService(
             IsExpanded = true,
             IsCompressedSummary = true
         };
-
-        // Assistant messages are rendered from Segments ONLY: a summary without them showed up
-        // as an empty bubble ("invisible goal message") whenever compression ran outside the
-        // manual /compress command (mid-run gate, sub-agent branch).
-        MessageParser.BuildHistorySegments(summaryContent, compressedMessage);
 
         // Stub the oversized tool results of the KEPT messages: the collapsed part is gone, but
         // the verbatim head/tail still carries payloads that no longer fit the compressed context.

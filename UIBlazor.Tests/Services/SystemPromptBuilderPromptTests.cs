@@ -411,7 +411,11 @@ public partial class SystemPromptBuilderTests
         // Assert
         Assert.Contains("Your current mode: Plan", result);
         Assert.Contains("## Planning Mode Instructions", result);
-        Assert.Contains("<plan>", result);
+        // The plan itself is ordinary markdown: the prompt must NOT ask for a tag around it, only
+        // for the marker that tells the UI to offer the implementation button.
+        Assert.DoesNotContain("<plan>", result);
+        Assert.DoesNotContain("</plan>", result);
+        Assert.Contains("<implementPlan />", result);
     }
 
     [Fact]

@@ -97,8 +97,8 @@ public class AfSubAgentOrchestratorStreamingTests
         // Act
         await orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
 
-        // Assert - the reasoning-only delta (onStateChange, no onContentUpdate)
-        // bumped the branch Revision: SubAgentView will re-render the thinking block.
+        // Assert - the reasoning-only delta (onStateChange only) bumped the branch Revision, so
+        // SubAgentView will re-render the thinking block.
         Assert.NotNull(branch);
         Assert.True(sawReasoningDelta, "the scripted turn must deliver a reasoning-only update");
 

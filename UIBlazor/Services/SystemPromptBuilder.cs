@@ -280,20 +280,23 @@ public class SystemPromptBuilder : ISystemPromptBuilder
 
         if (mode == AppMode.Plan)
         {
-            sb.AppendLine("""
+            // The marker spelling comes from PlanMarker: it is the ONE place that owns the shape,
+            // and the UI reads the same constant. A prompt that spelled it differently would
+            // produce plans with no button and no error anywhere.
+            sb.AppendLine($"""
                           ## Planning Mode Instructions
                           You are currently in **PLANNING MODE**. Your goal is to analyze the user's request, explore the codebase, and propose a detailed, step-by-step plan for implementation.
-                          
+
                           1. **Analyze**: Use available tools to understand the current state of the project.
                           2. **Propose**: Create a structured plan. The plan should be realistic and broken down into logical steps.
-                          3. **Format**: Wrap your final plan in `<plan>` tags. Each step should be clear and actionable.
-                          
+                          3. **Format**: Write the plan as ordinary markdown - a numbered list or headings, whatever reads best. Do NOT wrap it in any tag. End the message with `{PlanMarker.Canonical}` on its own line: that marker is what tells the UI to offer the button that starts the implementation.
+
                           **Example:**
-                          <plan>
                           1. Create a new service `StorageService`.
                           2. Register it in `Program.cs`.
                           3. Update `SettingsPage` to use the new service.
-                          </plan>
+
+                          {PlanMarker.Canonical}
 
                           In this mode, you should NOT make any changes to files. Your goal is to get user approval for the plan.
                           Once the plan is approved, the mode will be switched to **Agent** for execution.

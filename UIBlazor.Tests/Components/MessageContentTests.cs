@@ -244,109 +244,15 @@ public class MessageContentTests : BunitContext
 
     #endregion
 
-    #region Segments Tests
-
-    [Fact]
-    public void AssistantSegments_RenderAsSeparateMarkdownBlocks()
-    {
-        // Arrange - ContentSegment.Type has internal setter; use reflection
-        var segment1 = new ContentSegment();
-        typeof(ContentSegment).GetProperty(nameof(ContentSegment.Type))!
-            .SetValue(segment1, SegmentType.Markdown);
-        segment1.CurrentLine.Append("First segment line");
-
-        var segment2 = new ContentSegment();
-        typeof(ContentSegment).GetProperty(nameof(ContentSegment.Type))!
-            .SetValue(segment2, SegmentType.Markdown);
-        segment2.CurrentLine.Append("Second segment line");
-
-        var message = CreateAssistantMessage();
-        message.Segments.Add(segment1);
-        message.Segments.Add(segment2);
-
-        // Act
-        var cut = Render<MessageContent>(parameters => parameters
-            .Add(p => p.Message, message));
-
-        // Assert
-        var blocks = cut.FindAll(".markdown-block-stub");
-        Assert.Equal(2, blocks.Count);
-        Assert.Contains("First segment line", blocks[0].TextContent);
-        Assert.Contains("Second segment line", blocks[1].TextContent);
-    }
+    #region Content rendering
 
     /// <summary>
-    /// Only the LAST markdown segment is still growing. Handing <c>IsStreaming=true</c> to a
-    /// CLOSED segment would freeze it with up to one render-gate of text missing: its text stops
-    /// changing, so the gate never opens again and the trailing characters are never rendered.
+    /// The message text is rendered ONCE, straight from Content. A compression summary and a
+    /// restored/edited message used to render NOTHING (an empty bubble) because the renderer read
+    /// the segment list only.
     /// </summary>
     [Fact]
-    public void ClosedSegment_IsNotMarkedStreaming_LastOneIs()
-    {
-        var closed = new ContentSegment();
-        typeof(ContentSegment).GetProperty(nameof(ContentSegment.Type))!
-            .SetValue(closed, SegmentType.Markdown);
-        closed.CurrentLine.Append("closed segment");
-        closed.IsClosed = true;
-
-        var growing = new ContentSegment();
-        typeof(ContentSegment).GetProperty(nameof(ContentSegment.Type))!
-            .SetValue(growing, SegmentType.Markdown);
-        growing.CurrentLine.Append("still streaming");
-
-        var message = CreateAssistantMessage();
-        message.IsStreaming = true;
-        message.Segments.Add(closed);
-        message.Segments.Add(growing);
-
-        // Act
-        var cut = Render<MessageContent>(parameters => parameters
-            .Add(p => p.Message, message));
-
-        // Assert - the closed block must render immediately, the growing one may gate.
-        var streamingFlags = cut.FindAll(".markdown-block-stub")
-            .Select(e => e.GetAttribute("data-streaming") == "true")
-            .ToList();
-
-        Assert.Equal(2, streamingFlags.Count);
-        Assert.False(streamingFlags[0], "a closed segment never receives more text - gating it would lose its tail");
-        Assert.True(streamingFlags[1], "the last markdown segment is the one still growing");
-    }
-
-    /// <summary>
-    /// A finished message is never treated as streaming, so every change renders.
-    /// </summary>
-    [Fact]
-    public void FinishedMessage_SegmentsAreNotMarkedStreaming()
-    {
-        var segment = new ContentSegment();
-        typeof(ContentSegment).GetProperty(nameof(ContentSegment.Type))!
-            .SetValue(segment, SegmentType.Markdown);
-        segment.CurrentLine.Append("done");
-
-        var message = CreateAssistantMessage();
-        message.IsStreaming = false;
-        message.Segments.Add(segment);
-
-        // Act
-        var cut = Render<MessageContent>(parameters => parameters
-            .Add(p => p.Message, message));
-
-        Assert.All(cut.FindAll(".markdown-block-stub"),
-            e => Assert.Equal("false", e.GetAttribute("data-streaming")));
-    }
-
-    #endregion
-
-    #region Content fallback (no segments)
-
-    /// <summary>
-    /// The compression summary is Content-only in the model unless the compression core builds
-    /// its segments. A message without segments used to render NOTHING (empty bubble that stayed
-    /// invisible) even though it carried real text.
-    /// </summary>
-    [Fact]
-    public void AssistantWithoutSegments_RendersContent()
+    public void AssistantContent_RendersAsSingleMarkdownBlock()
     {
         // Arrange
         var message = CreateAssistantMessage(content: "## Goal\n- fix compression");
@@ -361,24 +267,96 @@ public class MessageContentTests : BunitContext
     }
 
     [Fact]
-    public void AssistantWithSegments_DoesNotRenderContentTwice()
+    public void AssistantWithEmptyContent_RendersNoMarkdownBlock()
     {
-        // Arrange: segments are the render source when present — the raw Content must not be
-        // rendered on top of them (the streamed text would appear twice).
-        var segment = new ContentSegment();
-        typeof(ContentSegment).GetProperty(nameof(ContentSegment.Type))!
-            .SetValue(segment, SegmentType.Markdown);
-        segment.CurrentLine.Append("segmented text");
-
-        var message = CreateAssistantMessage(content: "segmented text");
-        message.Segments.Add(segment);
+        // Arrange
+        var message = CreateAssistantMessage(content: string.Empty);
 
         // Act
         var cut = Render<MessageContent>(parameters => parameters
             .Add(p => p.Message, message));
 
         // Assert
-        Assert.Single(cut.FindAll(".markdown-block-stub"));
+        Assert.Empty(cut.FindAll(".markdown-block-stub"));
+    }
+
+    [Fact]
+    public void StreamingMessage_MarksItsMarkdownBlockStreaming()
+    {
+        // Arrange
+        var message = CreateAssistantMessage(content: "still streaming");
+        message.IsStreaming = true;
+
+        // Act
+        var cut = Render<MessageContent>(parameters => parameters
+            .Add(p => p.Message, message));
+
+        // Assert
+        var block = Assert.Single(cut.FindAll(".markdown-block-stub"));
+        Assert.Equal("true", block.GetAttribute("data-streaming"));
+    }
+
+    [Fact]
+    public void FinishedMessage_IsNotMarkedStreaming()
+    {
+        // Arrange
+        var message = CreateAssistantMessage(content: "done");
+        message.IsStreaming = false;
+
+        // Act
+        var cut = Render<MessageContent>(parameters => parameters
+            .Add(p => p.Message, message));
+
+        // Assert
+        Assert.All(cut.FindAll(".markdown-block-stub"),
+            e => Assert.Equal("false", e.GetAttribute("data-streaming")));
+    }
+
+    #endregion
+
+    #region Plan marker
+
+    /// <summary>
+    /// The plan is ordinary markdown; the marker is a UI signal, not prose. It must not reach the
+    /// rendered text, otherwise the user reads a tag the model was told to write.
+    /// </summary>
+    [Fact]
+    public void PlanMarker_IsStrippedFromRenderedContent()
+    {
+        // Arrange
+        var message = CreateAssistantMessage(content: "1. Step one\n2. Step two\n\n<implementPlan />");
+
+        // Act
+        var cut = Render<MessageContent>(parameters => parameters
+            .Add(p => p.Message, message));
+
+        // Assert
+        var block = Assert.Single(cut.FindAll(".markdown-block-stub"));
+        Assert.Contains("Step one", block.TextContent);
+        Assert.DoesNotContain("implementPlan", block.TextContent);
+    }
+
+    /// <summary>
+    /// A marker cut by the chunk boundary must not flash as text while the answer streams. The
+    /// same half-written text IS what the model sent once the stream is over, so then it is shown.
+    /// </summary>
+    [Fact]
+    public void IncompletePlanMarker_IsDroppedOnlyWhileStreaming()
+    {
+        // Arrange
+        var streaming = CreateAssistantMessage(content: "1. Step one\n\n<implement");
+        streaming.IsStreaming = true;
+        var finished = CreateAssistantMessage(content: "1. Step one\n\n<implement");
+
+        // Act
+        var streamingCut = Render<MessageContent>(parameters => parameters
+            .Add(p => p.Message, streaming));
+        var finishedCut = Render<MessageContent>(parameters => parameters
+            .Add(p => p.Message, finished));
+
+        // Assert
+        Assert.DoesNotContain("implement", streamingCut.Find(".markdown-block-stub").TextContent);
+        Assert.Contains("implement", finishedCut.Find(".markdown-block-stub").TextContent);
     }
 
     #endregion
@@ -423,11 +401,11 @@ public class MessageContentTests : BunitContext
     #region Approval Callback Tests
 
     [Fact]
-    public async Task ToolApproval_PassesMessageId_SegmentIdAndApprovedFlag()
+    public async Task ToolApproval_PassesMessageId_ToolCallIdAndApprovedFlag()
     {
         // Arrange
         var message = CreateAssistantMessage(toolCalls: [new ToolCall { Id = "call-42" }]);
-        var received = default((string MessageId, string SegmentId, bool Approved));
+        var received = default((string MessageId, string ToolCallId, bool Approved));
 
         var cut = Render<MessageContent>(parameters => parameters
             .Add(p => p.Message, message)
@@ -446,7 +424,7 @@ public class MessageContentTests : BunitContext
     {
         // Arrange
         var message = CreateAssistantMessage(toolCalls: [new ToolCall { Id = "call-7" }]);
-        var received = default((string MessageId, string SegmentId, bool Approved));
+        var received = default((string MessageId, string ToolCallId, bool Approved));
 
         var cut = Render<MessageContent>(parameters => parameters
             .Add(p => p.Message, message)
