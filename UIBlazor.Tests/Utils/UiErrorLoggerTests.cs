@@ -140,4 +140,84 @@ public class UiErrorLoggerTests
         await Task.Delay(50, TestContext.Current.CancellationToken);
         jsMock.Verify(js => js.InvokeAsync<object>("postVsMessage", It.IsAny<object[]>()), Times.Once);
     }
+
+    /// <summary>
+    /// EntryLogged is raised SYNCHRONOUSLY, before the fire-and-forget publish: the transcript
+    /// subscribes here to duplicate an error into a note, and the note must exist by the time the
+    /// caller returns.
+    /// </summary>
+    [Fact]
+    public void Log_RaisesEntryLoggedSynchronously()
+    {
+        // Arrange
+        var logger = CreateLogger(new Mock<IJSRuntime>());
+        LogEntry? seen = null;
+        logger.EntryLogged += entry => seen = entry;
+
+        // Act
+        logger.LogError("HTTP transport", "Stream failed");
+
+        // Assert - no polling: the subscriber has already run.
+        Assert.NotNull(seen);
+        Assert.Equal(LogEntry.ErrorLevel, seen!.Level);
+        Assert.Equal("HTTP transport", seen.Source);
+        Assert.Equal("Stream failed", seen.Message);
+    }
+
+    [Fact]
+    public void LogWarning_RaisesEntryLoggedWithWarnLevel()
+    {
+        // Arrange - the level is the subscriber's filter, so it must arrive intact.
+        var logger = CreateLogger(new Mock<IJSRuntime>());
+        LogEntry? seen = null;
+        logger.EntryLogged += entry => seen = entry;
+
+        // Act
+        logger.LogWarning("Approval", "Approval required");
+
+        // Assert
+        Assert.Equal(LogEntry.WarnLevel, seen!.Level);
+    }
+
+    /// <summary>
+    /// A subscriber that throws must not break the caller: logging is the last place allowed to
+    /// crash the UI.
+    /// </summary>
+    [Fact]
+    public void Log_SubscriberThrows_DoesNotCrash()
+    {
+        // Arrange
+        var logger = CreateLogger(new Mock<IJSRuntime>());
+        logger.EntryLogged += _ => throw new InvalidOperationException("subscriber bug");
+
+        // Act - no exception escapes
+        logger.LogError("Any", "message");
+    }
+
+    [Fact]
+    public void ToNoteText_FoldsLineBreaksAndTruncates()
+    {
+        // Arrange - a provider error body can be a whole HTML page.
+        var longText = "first line\nsecond line" + new string('x', UiErrorLogger.NoteTextMaxLength);
+
+        // Act
+        var folded = UiErrorLogger.ToNoteText("first line\nsecond line");
+        var truncated = UiErrorLogger.ToNoteText(longText);
+
+        // Assert
+        Assert.Equal("first line second line", folded);
+        Assert.Equal(UiErrorLogger.NoteTextMaxLength + 1, truncated.Length);
+        Assert.EndsWith("…", truncated);
+    }
+
+    [Fact]
+    public void ToNoteText_OfEntry_JoinsSourceAndMessage()
+    {
+        // Arrange
+        var entry = new LogEntry { Source = "HTTP transport", Message = "Stream failed" };
+
+        // Act / Assert
+        Assert.Equal("HTTP transport: Stream failed", UiErrorLogger.ToNoteText(entry));
+        Assert.Equal("Stream failed", UiErrorLogger.ToNoteText(new LogEntry { Source = "", Message = "Stream failed" }));
+    }
 }

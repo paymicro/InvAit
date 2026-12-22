@@ -1070,5 +1070,48 @@ public class ChatMessageViewTests : BunitContext
         Assert.Same(message, deleted);
     }
 
+    /// <summary>
+    /// An error note is recognised by its icon and its danger accent, not by a worded title: the
+    /// title is the retry note's, and a second one would make the two rows read as the same event.
+    /// </summary>
+    [Fact]
+    public void ErrorNote_UsesDangerAccentAndIcon_WithoutRetryTitle()
+    {
+        // Arrange
+        var message = VisualChatMessage.CreateTechnical(
+            "HTTP transport: Stream failed", TechnicalNoteKind.Error);
+
+        // Act
+        var cut = Render<ChatMessageView>(p => p.Add(x => x.Message, message));
+
+        // Assert
+        var note = cut.Find(".tech-note");
+        Assert.Contains("divider-row--danger", note.ClassList);
+        Assert.DoesNotContain("divider-row--warning", note.ClassList);
+        Assert.NotNull(note.QuerySelector("i.fa-circle-exclamation"));
+        Assert.DoesNotContain(SharedResource.RetryNoteTitle, note.TextContent);
+        Assert.Contains("Stream failed", note.TextContent);
+    }
+
+    /// <summary>
+    /// The retry note keeps its worded title and warning accent: a note written before the kind
+    /// existed must render exactly as it did.
+    /// </summary>
+    [Fact]
+    public void RetryNote_KeepsWarningAccentAndTitle()
+    {
+        // Arrange
+        var message = VisualChatMessage.CreateTechnical("1/3 in 2s — boom");
+
+        // Act
+        var cut = Render<ChatMessageView>(p => p.Add(x => x.Message, message));
+
+        // Assert
+        var note = cut.Find(".tech-note");
+        Assert.Contains("divider-row--warning", note.ClassList);
+        Assert.NotNull(note.QuerySelector("i.fa-rotate-right"));
+        Assert.Contains(SharedResource.RetryNoteTitle, note.TextContent);
+    }
+
     #endregion
 }

@@ -271,6 +271,68 @@ public class ConversationSessionTests
         Assert.Equal(image, restoredImage);
     }
 
+    /// <summary>
+    /// The note kind is a file format: a retry note writes no field at all (every note that
+    /// predates the enum is one), an error note writes its kind and survives a reload.
+    /// </summary>
+    [Fact]
+    public void Serialize_NoteKind_WrittenOnlyForErrorNotes()
+    {
+        // Arrange
+        var session = new ConversationSession { Id = "s" };
+        session.AddMessage(VisualChatMessage.CreateTechnical("1/3 in 2s — boom"));
+        session.AddMessage(VisualChatMessage.CreateTechnical("HTTP transport: Stream failed", TechnicalNoteKind.Error));
+
+        // Act
+        var json = JsonSerializer.Serialize(session);
+
+        // Assert: only the error note carries the field, and the kind survives the round trip.
+        using var doc = JsonDocument.Parse(json);
+        var messages = doc.RootElement.GetProperty("Messages").EnumerateArray().ToList();
+        Assert.False(messages[0].TryGetProperty(nameof(VisualChatMessage.NoteKind), out _));
+        Assert.True(messages[1].TryGetProperty(nameof(VisualChatMessage.NoteKind), out _));
+
+        var restored = JsonSerializer.Deserialize<ConversationSession>(json)!;
+        var notes = restored.GetMessagesSnapshot();
+        Assert.Equal(TechnicalNoteKind.Retry, notes[0].NoteKind);
+        Assert.Equal(TechnicalNoteKind.Error, notes[1].NoteKind);
+    }
+
+    [Fact]
+    public void InsertBefore_PutsTheNoteInFrontOfTheAnchor()
+    {
+        // Arrange: a note about a failure of a turn goes BEFORE that turn's bubble.
+        var session = new ConversationSession { Id = "s" };
+        session.AddMessage(VisualChatMessage.CreateUser("hi"));
+        var bubble = VisualChatMessage.CreateStreaming();
+        session.AddMessage(bubble);
+        var note = VisualChatMessage.CreateTechnical("HTTP transport: Stream failed", TechnicalNoteKind.Error);
+
+        // Act
+        var inserted = session.InsertBefore(bubble.Id, note);
+
+        // Assert
+        Assert.True(inserted);
+        var messages = session.GetMessagesSnapshot();
+        Assert.Equal(3, messages.Count);
+        Assert.Same(note, messages[1]);
+        Assert.Same(bubble, messages[2]);
+    }
+
+    [Fact]
+    public void InsertBefore_UnknownAnchor_ReportsFailure()
+    {
+        // Arrange
+        var session = new ConversationSession { Id = "s" };
+
+        // Act
+        var inserted = session.InsertBefore("no-such-message", VisualChatMessage.CreateTechnical("x"));
+
+        // Assert: the caller appends instead of losing the note.
+        Assert.False(inserted);
+        Assert.Equal(0, session.GetMessageCount());
+    }
+
     [Fact]
     public void CreateUser_EmptyImagesList_NormalizedToNull()
     {

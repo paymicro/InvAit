@@ -714,6 +714,9 @@
   <data name="RetryNoteDismiss" xml:space="preserve">
     <value>Убрать сообщение о повторе</value>
   </data>
+  <data name="ErrorNoteDismiss" xml:space="preserve">
+    <value>Убрать сообщение об ошибке</value>
+  </data>
   <data name="RetryNoteEmptyResponse" xml:space="preserve">
     <value>пустой ответ</value>
   </data>

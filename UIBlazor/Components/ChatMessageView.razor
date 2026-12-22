@@ -19,24 +19,28 @@
             <div class="rz-chat-message-text" style="display: grid; width: 100%; position: relative;">
                 @if (Message.IsTechnical)
                 {
-                    @* A retry note is a divider row, exactly like the archive plaque: it is not a
+                    @* A technical note is a divider row, exactly like the archive plaque: it is not a
                        conversation turn, so it must not look like a bubble. The delete action lives
                        INSIDE the row (the plaque's action slot), not in the message action bar -
                        a note has no edit/regenerate, and a lone floating cross under a divider
-                       read as a stray button. *@
-                    <div class="divider-row divider-row--warning tech-note">
+                       read as a stray button. The KIND picks the accent and the glyph: a retry
+                       carries a worded title, an error note is recognised by its icon alone. *@
+                    <div class="divider-row @NoteAccentClass tech-note">
                         <div class="divider-row-line">
-                            <i class="fa-solid fa-rotate-right" aria-hidden="true"></i>
-                            <span class="divider-row-title">@SharedResource.RetryNoteTitle</span>
+                            <i class="fa-solid @NoteIconClass" aria-hidden="true"></i>
+                            @if (!IsErrorNote)
+                            {
+                                <span class="divider-row-title">@SharedResource.RetryNoteTitle</span>
+                            }
                             <span class="divider-row-text divider-row-text--wrap">@Message.Content</span>
                         </div>
                         <div class="divider-row-actions">
-                            <Tooltip Text="@SharedResource.RetryNoteDismiss">
+                            <Tooltip Text="@NoteDismissText">
                                 <RadzenButton Icon="close"
                                               ButtonStyle="ButtonStyle.Base"
                                               Variant="Variant.Text"
                                               Size="ButtonSize.ExtraSmall"
-                                              aria-label="@SharedResource.RetryNoteDismiss"
+                                              aria-label="@NoteDismissText"
                                               Click="@(() => OnDelete.InvokeAsync(Message))" />
                             </Tooltip>
                         </div>
@@ -176,6 +180,15 @@
 
     /// <summary>True once the snapshot exists (the first render never asks ShouldRender).</summary>
     private bool _hasCapturedState;
+
+    /// <summary>An error note carries the danger accent; a retry note the warning one.</summary>
+    private bool IsErrorNote => Message.NoteKind == TechnicalNoteKind.Error;
+
+    private string NoteAccentClass => IsErrorNote ? "divider-row--danger" : "divider-row--warning";
+
+    private string NoteIconClass => IsErrorNote ? "fa-circle-exclamation" : "fa-rotate-right";
+
+    private string NoteDismissText => IsErrorNote ? SharedResource.ErrorNoteDismiss : SharedResource.RetryNoteDismiss;
 
     /// <summary>
     /// Tooltip of the token badge. Timings.Tokens already includes reasoning tokens

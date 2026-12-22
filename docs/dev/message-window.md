@@ -347,8 +347,10 @@ on the note, "execute plan" on the plan row. A note has no edit/regenerate, so t
 action bar is suppressed for it (`!Message.IsTechnical`) and a lone cross under a divider would
 read as a stray button.
 - Geometry and the action slot are the shared part; each control carries its own accent:
-`divider-row--warning` for the note's severity, `.hidden-messages-plaque` (`--rz-info`),
-`.plan-action-row` (`--rz-primary-light`).
+`divider-row--warning` for a retry note, `divider-row--danger` for an error note,
+`.hidden-messages-plaque` (`--rz-info`), `.plan-action-row` (`--rz-primary-light`). The note picks
+its accent, icon and title from `VisualChatMessage.NoteKind` (`TechnicalNoteKind`): a retry note
+carries the worded title, an error note is recognised by its icon alone.
 
 ## The plan action row
 

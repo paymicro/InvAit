@@ -80,13 +80,17 @@ public class AiChatErrorHandlingTests : AiChatTestsBase
 
         // No retry badge was armed, and no countdown was shown for an attempt that never happened.
         var messages = Session.GetMessagesSnapshot();
-        Assert.Equal(2, messages.Count); // user + error, no technical note
-        Assert.DoesNotContain(messages, m => m.IsTechnical);
+        // user + the error note duplicated from the log + the bubble carrying the error text.
+        Assert.Equal(3, messages.Count);
+        var note = Assert.Single(messages, m => m.IsTechnical);
+        Assert.Equal(TechnicalNoteKind.Error, note.NoteKind);
+        Assert.Contains("401", note.Content);
+        Assert.Equal(1, messages.IndexOf(note));
 
         // The counter is omitted: "[1/10]" would claim nine attempts that will not happen.
-        Assert.Contains("Error:", messages[1].Content);
-        Assert.Contains("401", messages[1].Content);
-        Assert.DoesNotContain("/10]", messages[1].Content);
+        Assert.Contains("Error:", messages[2].Content);
+        Assert.Contains("401", messages[2].Content);
+        Assert.DoesNotContain("/10]", messages[2].Content);
     }
 
     /// <summary>
@@ -111,9 +115,10 @@ public class AiChatErrorHandlingTests : AiChatTestsBase
             It.IsAny<CancellationToken>()), Times.Once);
 
         var messages = Session.GetMessagesSnapshot();
-        Assert.Equal(2, messages.Count);
-        Assert.Contains("bug in our code", messages[1].Content);
-        Assert.DoesNotContain(messages, m => m.IsTechnical);
+        // user + the error note duplicated from the log + the bubble carrying the error text.
+        Assert.Equal(3, messages.Count);
+        Assert.Contains("bug in our code", messages[2].Content);
+        Assert.Equal(TechnicalNoteKind.Error, Assert.Single(messages, m => m.IsTechnical).NoteKind);
     }
 
     /// <summary>
@@ -160,9 +165,10 @@ public class AiChatErrorHandlingTests : AiChatTestsBase
 
         // Assert - retry budget exhausted: the error IS written to the final message
         var messages = Session.GetMessagesSnapshot();
-        Assert.Equal(2, messages.Count); // user + assistant with error
-        Assert.Contains("Error:", messages[1].Content);
-        Assert.Contains("boom", messages[1].Content);
+        // user + the error note duplicated from the log + the assistant bubble with the error.
+        Assert.Equal(3, messages.Count);
+        Assert.Contains("Error:", messages[2].Content);
+        Assert.Contains("boom", messages[2].Content);
     }
 
     /// <summary>

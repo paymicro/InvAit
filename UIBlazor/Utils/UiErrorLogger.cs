@@ -19,6 +19,17 @@ public class UiErrorLogger
         _jsRuntime = jsRuntime;
     }
 
+    /// <summary>
+    /// Raised for EVERY entry, synchronously, before the fire-and-forget publish. The chat
+    /// transcript subscribes here to duplicate an ERROR into a technical note: the notification
+    /// that reported it disappears after a few seconds, the note stays.
+    /// <para>
+    /// Synchronous on purpose - the note must exist by the time the caller returns. A subscriber
+    /// that throws is swallowed like every other failure of this class.
+    /// </para>
+    /// </summary>
+    public event Action<LogEntry>? EntryLogged;
+
     public void Log(string source, string message, Exception? ex = null, string level = LogEntry.ErrorLevel)
     {
         var entry = new LogEntry
@@ -28,6 +39,16 @@ public class UiErrorLogger
             Message = message,
             Exception = ex is null ? null : $"{ex.GetType().Name}: {ex.Message}\n{ex.StackTrace}",
         };
+
+        try
+        {
+            EntryLogged?.Invoke(entry);
+        }
+        catch (Exception subscriberFailure)
+        {
+            _ = ConsoleUtils.WriteLineAsync(
+                $"[UiErrorLogger] EntryLogged subscriber failed: {subscriberFailure.Message}", CancellationToken.None);
+        }
 
         // Fire-and-forget: вызывающий код (компоненты) не ждёт и не видит сбоев логирования.
         _ = PublishAsync(entry);
@@ -59,6 +80,23 @@ public class UiErrorLogger
 
     private static string Format(LogEntry entry)
         => $"[{entry.Level}] [{entry.Source}] {entry.Message}{(entry.Exception is null ? string.Empty : "\n" + entry.Exception)}";
+
+    /// <summary>
+    /// Longest text a technical note keeps. Provider error bodies are sometimes a whole HTML page;
+    /// the note is a one-line trace, not a dump (the full text stays in the log).
+    /// </summary>
+    public const int NoteTextMaxLength = 200;
+
+    /// <summary>One-line note text: line breaks folded, trimmed, truncated to <see cref="NoteTextMaxLength"/>.</summary>
+    public static string ToNoteText(string text)
+    {
+        var line = text.ReplaceLineEndings(" ").Trim();
+        return line.Length <= NoteTextMaxLength ? line : line[..NoteTextMaxLength] + "…";
+    }
+
+    /// <summary>Note text of a log entry: <c>source: message</c>, one line, truncated.</summary>
+    public static string ToNoteText(LogEntry entry)
+        => ToNoteText(string.IsNullOrWhiteSpace(entry.Source) ? entry.Message : $"{entry.Source}: {entry.Message}");
 }
 
 /// <summary>

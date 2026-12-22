@@ -113,6 +113,36 @@ public class ConversationSession : BaseOptions
     }
 
     /// <summary>
+    /// Inserts a message immediately BEFORE the one with the given id. A technical note about a
+    /// failure of a turn goes before that turn's bubble: the bubble carries the error text as the
+    /// answer, the note is the trace that explains it.
+    /// Thread-safe.
+    /// </summary>
+    /// <returns>False when the anchor is not in the session - the caller then appends.</returns>
+    public bool InsertBefore(string anchorId, VisualChatMessage message)
+    {
+        var inserted = false;
+        lock (_messagesLock)
+        {
+            var index = Messages.FindIndex(m => m.Id == anchorId);
+            if (index >= 0)
+            {
+                Messages.Insert(index, message);
+                LastUpdated = DateTime.Now;
+                inserted = true;
+            }
+        }
+
+        if (inserted)
+        {
+            BumpRevision();
+            MarkChanged();
+        }
+
+        return inserted;
+    }
+
+    /// <summary>
     /// Removes a message from the conversation.
     /// Thread-safe.
     /// </summary>

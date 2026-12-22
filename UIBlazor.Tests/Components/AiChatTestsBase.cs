@@ -34,6 +34,9 @@ public abstract class AiChatTestsBase : BunitContext
     protected readonly Mock<IVsBridge> MockVsBridge;
     protected readonly Mock<IJSRuntime> MockJsRuntime;
     protected readonly Mock<IToolCallHandler> MockToolCallHandler;
+
+    /// <summary>The logger the component subscribes to: a test logs through it to drive the error note.</summary>
+    protected readonly UiErrorLogger ErrorLogger;
     protected readonly ConversationSession Session;
     protected readonly ProfileOptions ProfileOptions;
     protected readonly ConnectionProfile ActiveProfile;
@@ -48,6 +51,7 @@ public abstract class AiChatTestsBase : BunitContext
         MockVsBridge = new Mock<IVsBridge>();
         MockJsRuntime = new Mock<IJSRuntime>();
         MockToolCallHandler = new Mock<IToolCallHandler>();
+        ErrorLogger = new UiErrorLogger(new Mock<IJSRuntime>().Object);
 
         // The turn loop owns the tool batch: approvals are prepared once and the batch runs
         // through the handler exactly once. Verified by the turn-loop tests.
@@ -101,7 +105,7 @@ public abstract class AiChatTestsBase : BunitContext
         Services.AddSingleton(MockCommonSettings.Object);
         Services.AddSingleton(MockVsBridge.Object);
         Services.AddSingleton(MockJsRuntime.Object);
-        Services.AddSingleton(new UiErrorLogger(new Mock<IJSRuntime>().Object));
+        Services.AddSingleton(ErrorLogger);
         Services.AddSingleton(new Mock<ILogger<AiChat>>().Object);
 
         Services.AddSingleton<IRetryHandler>(new ImmediateRetryHandler());

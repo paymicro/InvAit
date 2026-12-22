@@ -397,7 +397,7 @@ code.hljs {
     flex-shrink: 0;
 }
 
-/* The note's icon carries the severity (warning for a retry, info for a plain diagnostic). */
+/* The note's icon carries the severity (warning for a retry, danger for an error note). */
 .divider-row--warning {
     border-color: var(--rz-warning);
 }
@@ -405,6 +405,15 @@ code.hljs {
     .divider-row--warning .divider-row-title,
     .divider-row--warning > .divider-row-line > i {
         color: var(--rz-warning);
+    }
+
+.divider-row--danger {
+    border-color: var(--rz-danger);
+}
+
+    .divider-row--danger .divider-row-title,
+    .divider-row--danger > .divider-row-line > i {
+        color: var(--rz-danger);
     }
 
 /* ── Archive plaque of the history window ─────────────────────────────────────

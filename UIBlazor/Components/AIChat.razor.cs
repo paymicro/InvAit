@@ -846,8 +846,9 @@ public partial class AiChat : RadzenComponent
         // The line carries only the attempt numbers and the reason: the word "Retry" is the
         // rendered TITLE of the note (SharedResource.RetryNoteTitle), so the title exists once in
         // the UI and the persisted content stays comparable across attempts.
-        session.AddMessage(VisualChatMessage.CreateTechnical(
-            $"{string.Format(SharedResource.RetryNoteFormat, retryCount, maxRetries, delay)} — {DescribeError(ex)}"));
+        AppendNote(session, TechnicalNoteKind.Retry,
+            $"{string.Format(SharedResource.RetryNoteFormat, retryCount, maxRetries, delay)} — {DescribeError(ex)}",
+            anchor: null);
 
         return true;
     }
@@ -902,31 +903,117 @@ public partial class AiChat : RadzenComponent
 
         // Trace of the failed attempt: without it a run that stalled through its backoff would
         // explain nothing (the note is never context - see IsTechnical).
-        session.AddMessage(VisualChatMessage.CreateTechnical(
+        AppendNote(session, TechnicalNoteKind.Retry,
             $"{string.Format(SharedResource.RetryNoteFormat, retryCount, maxRetries, delay)} — " +
-            SharedResource.RetryNoteEmptyResponse));
+            SharedResource.RetryNoteEmptyResponse,
+            anchor: null);
 
         return true;
     }
-
-    /// <summary>
-    /// Longest error text kept in a technical note. Provider error bodies are sometimes a whole
-    /// HTML page; the note is a one-line trace, not a dump (the full text stays in the log and in
-    /// the terminal error message).
-    /// </summary>
-    private const int TechnicalNoteMaxLength = 200;
 
     /// <summary>
     /// One-line description of a failure for a technical note: the first line, truncated.
     /// </summary>
     private static string DescribeError(Exception ex)
     {
-        var text = ex.Message.ReplaceLineEndings(" ").Trim();
+        var text = UiErrorLogger.ToNoteText(ex.Message);
+        return text.Length == 0 ? ex.GetType().Name : text;
+    }
+
+    /// <summary>
+    /// Duplicates an ERROR-level log entry into the transcript as a technical note. The notification
+    /// that reported it is gone after a few seconds; the note stays, so the user can still see what
+    /// happened after the fact.
+    /// <para>
+    /// WARN is not duplicated: a warning is a hint, and the transcript would fill with them.
+    /// </para>
+    /// </summary>
+    private void OnErrorLogged(LogEntry entry)
+    {
+        if (entry.Level != LogEntry.ErrorLevel)
+            return;
+
+        var text = UiErrorLogger.ToNoteText(entry);
         if (text.Length == 0)
-            text = ex.GetType().Name;
-        return text.Length <= TechnicalNoteMaxLength
-            ? text
-            : text[..TechnicalNoteMaxLength] + "…";
+            return;
+
+        try
+        {
+            var session = ChatService.Session;
+
+            // An empty session shows the recent-sessions picker: a lone divider row would replace it.
+            if (session.GetMessageCount() == 0)
+                return;
+
+            // Only a RUN has a turn being written: outside a run the transcript is complete and a
+            // note belongs at its end, not in front of a turn it has nothing to do with.
+            var anchor = IsLoading ? TrailingTurnBubble(session) : null;
+            if (AppendNote(session, TechnicalNoteKind.Error, text, anchor))
+                _ = InvokeAsync(StateHasChanged);
+        }
+        catch (Exception ex)
+        {
+            // A note ABOUT an error must not become a source of errors.
+            _ = ConsoleUtils.WriteLineAsync($"[AiChat] Failed to add an error note: {ex.Message}", CancellationToken.None);
+        }
+    }
+
+    /// <summary>
+    /// Adds one line to the transcript's technical trace: it joins the ERROR note it lands next to
+    /// (the failure it describes is already reported there), otherwise it opens a new note of the
+    /// given kind.
+    /// <para>
+    /// A line that is already in that note is dropped: a retry storm repeats the same failure ten
+    /// times and must not grow the row. A DIFFERENT line is APPENDED instead of replacing anything:
+    /// two failures with different reasons are two facts, and collapsing them would lose one.
+    /// </para>
+    /// <para>
+    /// Retry notes never join each other: every attempt is its own row, which is what makes a run
+    /// that spent six attempts readable at a glance.
+    /// </para>
+    /// </summary>
+    /// <param name="anchor">
+    /// Message the new note goes BEFORE, or <c>null</c> to append at the end. The bubble of the turn
+    /// that is being written is the anchor: the note explains it from above and the bubble keeps the
+    /// last word. A COMPLETED turn is never an anchor - after the failed bubble was removed it is
+    /// the last message, and a note in front of it would read as a comment on the wrong turn.
+    /// </param>
+    /// <returns>True when the trace changed (the caller then repaints).</returns>
+    private static bool AppendNote(ConversationSession session, TechnicalNoteKind kind, string text,
+        VisualChatMessage? anchor)
+    {
+        var messages = session.GetMessagesSnapshot();
+        var previous = anchor is null
+            ? (messages.Count > 0 ? messages[^1] : null)
+            : (messages.Count > 1 ? messages[^2] : null);
+
+        if (previous is { IsTechnical: true, NoteKind: TechnicalNoteKind.Error } note)
+        {
+            if (note.Content.Split('\n').Any(line => string.Equals(line, text, StringComparison.Ordinal)))
+                return false;
+
+            session.UpdateMessage(note.Id, $"{note.Content}\n{text}");
+            return true;
+        }
+
+        var created = VisualChatMessage.CreateTechnical(text, kind);
+        if (anchor is not null && session.InsertBefore(anchor.Id, created))
+            return true;
+
+        session.AddMessage(created);
+        return true;
+    }
+
+    /// <summary>
+    /// The bubble of the turn that is still being written: the last message, when it is an
+    /// assistant bubble and not a note. <c>null</c> when the transcript ends with anything else.
+    /// </summary>
+    private static VisualChatMessage? TrailingTurnBubble(ConversationSession session)
+    {
+        var messages = session.GetMessagesSnapshot();
+        return messages.Count > 0 && messages[^1] is { IsTechnical: false, Role: ChatMessageRole.Assistant } bubble
+            ? bubble
+            : null;
     }
 
 
@@ -1005,6 +1092,7 @@ public partial class AiChat : RadzenComponent
         SubAgentExecutor.SubAgentStateChanged += OnSubAgentStateChanged;
         ToolCallHandler.ApprovalRequired += OnApprovalRequired;
         CommonSettingsProvider.Current.PropertyChanged += OnCommonSettingsChanged;
+        UiErrorLogger.EntryLogged += OnErrorLogged;
 
         ToolManager.RegisterAllTools();
         await VsBridge.InitializeAsync();
@@ -1237,6 +1325,7 @@ public partial class AiChat : RadzenComponent
         SubAgentExecutor.SubAgentStateChanged -= OnSubAgentStateChanged;
         ToolCallHandler.ApprovalRequired -= OnApprovalRequired;
         CommonSettingsProvider.Current.PropertyChanged -= OnCommonSettingsChanged;
+        UiErrorLogger.EntryLogged -= OnErrorLogged;
 
         StopAutoScrollWatch();
 

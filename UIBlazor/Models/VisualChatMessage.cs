@@ -148,6 +148,17 @@ public class VisualChatMessage
     public bool IsTechnical { get; set; }
 
     /// <summary>
+    /// What the note reports (see <see cref="IsTechnical"/>): the divider row takes its title, icon
+    /// and accent from it.
+    /// <para>
+    /// Written only when it is not <see cref="TechnicalNoteKind.Retry"/>: every note that predates
+    /// the enum is a retry note, so the default keeps old session files byte-identical.
+    /// </para>
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public TechnicalNoteKind NoteKind { get; set; }
+
+    /// <summary>
     /// The summary that compression put in place of a collapsed slice of the history
     /// (<c>ChatService</c> creates exactly one per compression).
     /// <para>
@@ -166,14 +177,16 @@ public class VisualChatMessage
     /// </summary>
     /// <param name="content">
     /// Already-formatted single-line detail (attempt numbers, reason). Rendered as plain text, never
-    /// as markdown - see <see cref="IsTechnical"/>. The kind of note (a retry) is the note's TITLE
-    /// in the UI, not part of this string: the content must stay stable so two notes from two
-    /// attempts are comparable at a glance.
+    /// as markdown - see <see cref="IsTechnical"/>. The kind of note is its TITLE in the UI
+    /// (<see cref="NoteKind"/>), not part of this string: the content must stay stable so two notes
+    /// from two attempts are comparable at a glance.
     /// </param>
-    public static VisualChatMessage CreateTechnical(string content) => new()
+    /// <param name="kind">What the note reports; a retry note unless stated otherwise.</param>
+    public static VisualChatMessage CreateTechnical(string content, TechnicalNoteKind kind = TechnicalNoteKind.Retry) => new()
     {
         Role = ChatMessageRole.Assistant,
         IsTechnical = true,
+        NoteKind = kind,
         IsExpanded = true,
         Content = content
     };

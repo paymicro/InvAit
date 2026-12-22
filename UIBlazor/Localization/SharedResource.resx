@@ -714,6 +714,9 @@
   <data name="RetryNoteDismiss" xml:space="preserve">
     <value>Dismiss retry note</value>
   </data>
+  <data name="ErrorNoteDismiss" xml:space="preserve">
+    <value>Dismiss error note</value>
+  </data>
   <data name="RetryNoteEmptyResponse" xml:space="preserve">
     <value>empty response</value>
   </data>

@@ -763,6 +763,15 @@ namespace UIBlazor.Localization {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Dismiss error note.
+        /// </summary>
+        public static string ErrorNoteDismiss {
+            get {
+                return ResourceManager.GetString("ErrorNoteDismiss", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to Execute Plan.
         /// </summary>
         public static string ExecutePlan {

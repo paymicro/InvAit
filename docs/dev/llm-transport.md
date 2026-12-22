@@ -323,6 +323,41 @@ Properties:
   a title (`RetryNoteTitle`), the text, and a right-hand action slot. The dismiss button lives in
   that slot - the same one the plaque's "show earlier" button uses - rather than in the shared
   message action bar, which is suppressed for technical notes.
+- **The note's KIND picks its accent** (`VisualChatMessage.NoteKind`, `TechnicalNoteKind`): a retry
+  note is warning-coloured with the worded title, an error note is danger-coloured with an icon
+  only. `Retry` is 0 so a session file written before the enum reads as a retry note, and the field
+  is written only for the other kinds.
+
+## Every ERROR is duplicated into the transcript
+
+A notification is gone after a few seconds; the note stays. So every entry logged through
+`UiErrorLogger` at `ERROR` level is also appended to the transcript as a technical note
+(`UiErrorLogger.EntryLogged` → `AiChat.OnErrorLogged`).
+
+- **One funnel, one subscriber.** `UiErrorLogger.Log` is the only place an entry is built, so
+  `LogError` and `NotifyError` (which calls it) are covered by the same subscription - there is no
+  per-call-site duplication to keep in sync.
+- **The event is synchronous**, raised before the fire-and-forget publish: the note must exist by
+  the time the caller returns. A subscriber that throws is swallowed like every other failure of
+  the logger.
+- **WARN is not duplicated.** A warning is a hint, not a failure; the transcript would fill with
+  them. (The header icon list is a separate feature.)
+- **An empty session is skipped**: the transcript shows the recent-sessions picker there, and a
+  lone divider row would replace it.
+- **During a run the note goes BEFORE the trailing assistant bubble**
+  (`ConversationSession.InsertBefore`), so a terminal failure reads as "note, then the bubble
+  carrying the error text" and the trace accumulates in one place. Outside a run the transcript is
+  complete and the note is appended at its end - a note in front of a finished turn would read as a
+  comment on the wrong turn.
+- **Lines accumulate, identical lines collapse.** A line already present in the note is dropped (a
+  retry storm repeats the same failure ten times); a DIFFERENT line is appended, never substituted -
+  two failures with different reasons are two facts. The retry line of the same failure joins the
+  error note it lands next to, which is why one row can read `error / retry 1/2 / error`.
+- **Text is one line**: `source: message`, line breaks folded, truncated to
+  `UiErrorLogger.NoteTextMaxLength` (200) - a provider error body can be a whole HTML page, and the
+  full text stays in the log.
+- **It is a note, not context**: `IsTechnical` keeps it out of `BuildWire`, the compression plan and
+  the token estimate, and the dismiss button removes it through the ordinary delete path.
 
 The terminal failure is different: the last attempt keeps its assistant message with the error
 text, because at that point the error *is* the answer to the user's request.
