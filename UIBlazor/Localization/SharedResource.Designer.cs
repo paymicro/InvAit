@@ -1015,6 +1015,15 @@ namespace UIBlazor.Localization {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Loading sessions....
+        /// </summary>
+        public static string LoadingSessions {
+            get {
+                return ResourceManager.GetString("LoadingSessions", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to Max iterations per sub-agent.
         /// </summary>
         public static string MaxIterationsPerSubAgent {

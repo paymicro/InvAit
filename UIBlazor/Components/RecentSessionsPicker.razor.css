@@ -1,0 +1,33 @@
+/*
+ * Recent sessions list: the list replaces a loader, so it must ARRIVE rather than pop in.
+ *
+ * WHY on the wrapper and not on the cards: RadzenDataList does not hand the template an index, so
+ * a per-card stagger would need a counter in the markup; and a scoped attribute never reaches a
+ * child component's root element, which is why the wrapper is a plain div.
+ *
+ * WHY only on appearance: the wrapper is a different element from the loader, so Blazor creates
+ * it once when the list shows up. A re-render (deleting a session, a parameter change) reuses the
+ * same element and does not replay the animation.
+ */
+.recent-sessions-list {
+    animation: recent-sessions-in 0.28s ease-out both;
+}
+
+@keyframes recent-sessions-in {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+/* Reduced motion is a hard preference: the list still appears, it just stops moving. */
+@media (prefers-reduced-motion: reduce) {
+    .recent-sessions-list {
+        animation: none;
+    }
+}

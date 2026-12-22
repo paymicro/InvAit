@@ -54,6 +54,109 @@ public class RecentSessionsPickerTests : BunitContext
         JSInterop.SetupVoid("Radzen.openDialog", _ => true);
     }
 
+    #region Initial Load Tests
+
+    [Fact(Timeout = 15000)]
+    public async Task ShouldShowLoader_WithLabel_WhileSessionsAreLoading()
+    {
+        // Arrange - the first fetch has not answered yet: this is the window in which the user
+        // used to read "No messages yet" and then saw the list appear out of nowhere.
+        var tcs = new TaskCompletionSource<List<SessionSummary>>();
+        _mockChatService.Setup(x => x.GetRecentSessionsAsync(It.IsAny<int>()))
+            .Returns(tcs.Task);
+
+        // Act
+        var cut = Render<RecentSessionsPicker>();
+
+        // Assert - loader with its own label, and the empty state is NOT the answer
+        Assert.NotNull(cut.FindComponent<RadzenProgressBarCircular>());
+        Assert.Contains(SharedResource.LoadingSessions, cut.Markup);
+        Assert.DoesNotContain(SharedResource.EmptyMessage, cut.Markup);
+
+        tcs.SetResult(_testSessions);
+        await cut.WaitForAssertionAsync(() => Assert.NotEmpty(cut.FindAll(".rz-card")));
+    }
+
+    [Fact(Timeout = 15000)]
+    public async Task ShouldRenderSessionsList_WhenLoadingCompletes()
+    {
+        // Arrange
+        var tcs = new TaskCompletionSource<List<SessionSummary>>();
+        _mockChatService.Setup(x => x.GetRecentSessionsAsync(It.IsAny<int>()))
+            .Returns(tcs.Task);
+
+        var cut = Render<RecentSessionsPicker>();
+        Assert.Empty(cut.FindAll(".rz-card"));
+
+        // Act
+        tcs.SetResult(_testSessions);
+
+        // Assert - the list replaced the loader
+        await cut.WaitForAssertionAsync(() =>
+            Assert.Equal(_testSessions.Count, cut.FindAll(".rz-card").Count));
+        Assert.Empty(cut.FindAll(".rz-progressbar-circular"));
+    }
+
+    [Fact(Timeout = 15000)]
+    public async Task ShouldShowEmptyState_WhenLoadingCompletesWithNoSessions()
+    {
+        // Arrange - an empty answer is the only thing that may show the empty state
+        var tcs = new TaskCompletionSource<List<SessionSummary>>();
+        _mockChatService.Setup(x => x.GetRecentSessionsAsync(It.IsAny<int>()))
+            .Returns(tcs.Task);
+
+        var cut = Render<RecentSessionsPicker>();
+        Assert.DoesNotContain(SharedResource.EmptyMessage, cut.Markup);
+
+        // Act
+        tcs.SetResult([]);
+
+        // Assert
+        await cut.WaitForAssertionAsync(() =>
+            Assert.Contains(SharedResource.EmptyMessage, cut.Markup));
+        Assert.Empty(cut.FindAll(".rz-progressbar-circular"));
+    }
+
+    [Fact]
+    public void ShouldNotShowLoader_WhenSessionsComeFromCache()
+    {
+        // Arrange & Act - a cache hit completes synchronously, so no intermediate render happens
+        // and the spinner must never flash.
+        var cut = Render<RecentSessionsPicker>();
+
+        // Assert
+        Assert.Empty(cut.FindAll(".rz-progressbar-circular"));
+        Assert.DoesNotContain(SharedResource.LoadingSessions, cut.Markup);
+        Assert.Equal(_testSessions.Count, cut.FindAll(".rz-card").Count);
+    }
+
+    [Fact]
+    public void ShouldRenderAnimatedListWrapper_WhenSessionsLoaded()
+    {
+        // Arrange & Act - the wrapper carries the appearance animation and is a plain element, so
+        // the scoped attribute actually lands on it.
+        var cut = Render<RecentSessionsPicker>();
+
+        // Assert
+        Assert.NotNull(cut.Find(".recent-sessions-list"));
+    }
+
+    [Fact]
+    public void ShouldNotRenderAnimatedListWrapper_InEmptyState()
+    {
+        // Arrange
+        _mockChatService.Setup(x => x.GetRecentSessionsAsync(It.IsAny<int>()))
+            .ReturnsAsync([]);
+
+        // Act
+        var cut = Render<RecentSessionsPicker>();
+
+        // Assert
+        Assert.Empty(cut.FindAll(".recent-sessions-list"));
+    }
+
+    #endregion
+
     #region Rendering Tests
 
     [Fact]

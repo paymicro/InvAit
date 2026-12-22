@@ -1,19 +1,28 @@
 @inject DialogService DialogService
 
-@if (_sessions != null && _sessions.Any())
+@*
+    Three states, and the ORDER matters: the loader is checked first, so a null _sessions means
+    "not answered yet" and never "no sessions". Before this, the first render fell into the empty
+    branch and the list appeared 1-2 s later out of nowhere - the user read "No messages yet" as
+    the answer. The empty state is only reachable once GetRecentSessionsAsync has returned.
+*@
+@if (_isLoadingSessions || _isLoadingSession)
 {
-    @if (_isLoading)
-    {
-        <RadzenStack class="rz-chat-empty" AlignItems="AlignItems.Center" JustifyContent="JustifyContent.Center" Gap="1rem">
-            <RadzenProgressBarCircular
-                Mode="ProgressBarMode.Indeterminate"
-                Size="ProgressBarCircularSize.Large"
-                ShowValue="false" />
-            <RadzenLabel Text="@SharedResource.Loading" />
-        </RadzenStack>
-    }
-    else
-    {
+    <RadzenStack class="rz-chat-empty" AlignItems="AlignItems.Center" JustifyContent="JustifyContent.Center" Gap="1rem">
+        <RadzenProgressBarCircular
+            Mode="ProgressBarMode.Indeterminate"
+            Size="ProgressBarCircularSize.Large"
+            ShowValue="false" />
+        <RadzenLabel Text="@(_isLoadingSession ? SharedResource.Loading : SharedResource.LoadingSessions)" />
+    </RadzenStack>
+}
+else if (_sessions is { Count: > 0 })
+{
+    @* A plain div, not RadzenStack: the scoped attribute does not reach a child component's root
+       element, so an animation declared on RadzenStack would never match. It also guarantees a
+       fresh element when the loader is replaced by the list (different tag), so the animation
+       plays on APPEARANCE only and not on every re-render. *@
+    <div class="recent-sessions-list">
         <RadzenStack AlignItems="AlignItems.Center" JustifyContent="JustifyContent.Center" Gap="1rem" Style="max-width: 600px; margin: 0 auto; padding-top: 2rem;">
             @if (ShowTitle)
             {
@@ -34,7 +43,7 @@
                 </Template>
             </RadzenDataList>
         </RadzenStack>
-    }
+    </div>
 }
 else
 {
@@ -45,8 +54,21 @@ else
 }
 
 @code {
-    private List<SessionSummary>? _sessions;    
-    private bool _isLoading;
+    private List<SessionSummary>? _sessions;
+
+    /// <summary>
+    /// The list is being fetched for the first time. Set BEFORE the await, so the first render
+    /// shows the loader; a cache hit completes synchronously and never renders an intermediate
+    /// state, so the spinner cannot flash.
+    /// </summary>
+    private bool _isLoadingSessions;
+
+    /// <summary>
+    /// A session picked from the list is being loaded. Distinct from
+    /// <see cref="_isLoadingSessions"/>: the two have different labels, and deleting a session
+    /// must not raise either (the list stays on screen while it is re-fetched).
+    /// </summary>
+    private bool _isLoadingSession;
 
     [Inject] IChatService ChatService { get; set; } = null!;
 
@@ -54,19 +76,21 @@ else
 
     protected override async Task OnInitializedAsync()
     {
+        _isLoadingSessions = true;
         _sessions = await ChatService.GetRecentSessionsAsync(15);
+        _isLoadingSessions = false;
     }
 
     private async Task LoadSession(string id)
     {
-        _isLoading = true;
+        _isLoadingSession = true;
         StateHasChanged();
-        
+
         await Task.Yield(); // Даем время на отрисовку спиннера
 
         await ChatService.LoadSessionAsync(id);
 
-        _isLoading = false;
+        _isLoadingSession = false;
         DialogService.Close();
     }
 
