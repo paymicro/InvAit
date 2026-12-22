@@ -824,6 +824,181 @@ public class ChatMessageViewTests : BunitContext
 
     #endregion
 
+    #region Late update delivery
+
+    /// <summary>
+    /// The reported defect: the last chunks of the main agent's answer were missing from the bubble
+    /// while the session file was complete. The snapshot was taken in <c>OnAfterRender</c>, i.e.
+    /// AFTER the DOM update <c>await</c> - a delta arriving in that window was already in the model
+    /// when the snapshot ran, so it recorded the new content and the closed stream, cleared the
+    /// one-shot flags, and the render the delta had requested was vetoed.
+    /// <para>
+    /// The stub mutates the message during its own render, which is the same window. The mutation
+    /// is a tail chunk plus the end of the stream: while <c>IsStreaming</c> is still true
+    /// <c>ShouldRender</c> answers "render" anyway and the loss cannot happen.
+    /// </para>
+    /// </summary>
+    [Fact]
+    public void LateDeltaAndStreamEndDuringRender_AreRenderedByTheNextPass()
+    {
+        // Arrange
+        var message = CreateMessage(ChatMessageRole.Assistant, "answer without tail");
+        message.IsStreaming = true;
+
+        // Armed only after the first render, so the mutation belongs to the render the act below
+        // triggers. No notification is raised: bUnit runs InvokeAsync synchronously, so it would
+        // produce the follow-up render immediately and hide the window this test is about.
+        var armed = false;
+        ComponentFactories.Add(t => t == typeof(MessageContent), _ => new LateMutatingMessageContent(() =>
+        {
+            // Idempotent: the stub runs on EVERY render, and the tail must be appended once.
+            if (!armed || message.Content.EndsWith(" and the tail", StringComparison.Ordinal))
+                return;
+
+            // The last chunk and the end of the stream, both inside the DOM-update window.
+            message.Content += " and the tail";
+            message.IsStreaming = false;
+            message.IsShouldRender = true;
+        }));
+
+        var cut = Render<ChatMessageView>(parameters => parameters
+            .Add(p => p.Message, message));
+        armed = true;
+
+        // Act - the delta arrived while the first render was in flight; the render it asked for
+        // is the next pass.
+        cut.Render(parameters => parameters
+            .Add(p => p.Message, message));
+        cut.Render(parameters => parameters
+            .Add(p => p.Message, message));
+
+        // Assert - the bubble shows the tail, not the text from before the delta.
+        Assert.Contains("and the tail", cut.Find(".message-content-stub").TextContent);
+    }
+
+    /// <summary>
+    /// Nothing else changes here, so the ONLY thing that can make <c>ShouldRender</c> answer
+    /// "render" is the flag itself (a <c>Content</c> change would be caught by the snapshot
+    /// comparison and the test would pass without the flag being consumed).
+    /// </summary>
+    [Fact]
+    public void IsShouldRenderFlag_AfterCompletedRender_StillTriggersAnotherRender()
+    {
+        // Arrange - a finished message: no streaming to mask a vetoed render.
+        var message = CreateMessage(ChatMessageRole.Assistant, "first");
+
+        var cut = Render<ChatMessageView>(parameters => parameters
+            .Add(p => p.Message, message));
+
+        // Act - a flag raised with no parent cascade behind it.
+        message.IsShouldRender = true;
+        cut.Render(parameters => parameters
+            .Add(p => p.Message, message));
+
+        // Assert - the flag was still armed, so the render happened and consumed it.
+        Assert.True(cut.RenderCount > 1);
+        Assert.False(message.IsShouldRender);
+    }
+
+    /// <summary>
+    /// A view reused for ANOTHER message repaints: the snapshot describes the old one, so an
+    /// identical-looking new message would be vetoed and the DOM would keep the old bubble.
+    /// </summary>
+    [Fact]
+    public void ReusedView_ForAnotherMessage_Repaints()
+    {
+        // Arrange - two messages with the SAME content, so the snapshot comparison cannot tell
+        // them apart; only the id in the markup differs.
+        var first = CreateMessage(ChatMessageRole.Assistant, "same text");
+        var second = CreateMessage(ChatMessageRole.Assistant, "same text");
+
+        var cut = Render<ChatMessageView>(parameters => parameters
+            .Add(p => p.Message, first));
+
+        // Act - the same component instance now shows the other message.
+        cut.Render(parameters => parameters
+            .Add(p => p.Message, second));
+
+        // Assert
+        Assert.Contains(second.Id, cut.Find(".rz-chat-message").GetAttribute("data-message-id"));
+    }
+
+    /// <summary>
+    /// A token repaints the bubble - the production path for EVERY delta (<c>OnMessageChanged</c>
+    /// sets <c>_renderRequested</c> and calls <c>StateHasChanged</c>).
+    /// </summary>
+    [Fact]
+    public void NotifyChanged_RepaintsTheBubble()
+    {
+        // Arrange - a streaming message whose text is already painted.
+        var message = CreateMessage(ChatMessageRole.Assistant, "first");
+        message.IsStreaming = true;
+
+        var cut = Render<ChatMessageView>(parameters => parameters
+            .Add(p => p.Message, message));
+
+        // Act - a delta arrives with no parent cascade behind it.
+        message.Content = "first and second";
+        message.NotifyChanged();
+        cut.Render(parameters => parameters
+            .Add(p => p.Message, message));
+
+        // Assert
+        Assert.Contains("first and second", cut.Find(".message-content-stub").TextContent);
+    }
+
+    /// <summary>
+    /// The snapshot exists after the FIRST render too: <c>ComponentBase</c> never asks
+    /// <c>ShouldRender</c> until the component has rendered, so a snapshot taken only there would
+    /// leave every field at its default and the first cascade after mount would re-render every
+    /// bubble of the window for nothing.
+    /// </summary>
+    [Fact]
+    public void FirstRender_SnapshotsState_SoAnUnchangedCascadeDoesNotRerender()
+    {
+        // Arrange
+        var message = CreateMessage(ChatMessageRole.Assistant, "answer");
+        message.IsShouldRender = true;
+
+        var cut = Render<ChatMessageView>(parameters => parameters
+            .Add(p => p.Message, message));
+
+        // The flag is consumed by the first render.
+        Assert.False(message.IsShouldRender);
+
+        // Act - an identical cascade: nothing changed, so nothing may be re-rendered.
+        var rendersBefore = cut.RenderCount;
+        cut.Render(parameters => parameters
+            .Add(p => p.Message, message));
+
+        // Assert
+        Assert.Equal(rendersBefore, cut.RenderCount);
+    }
+
+    /// <summary>Stub that mutates the message while its own render runs - the window between the
+    /// parent's snapshot and the DOM update.</summary>
+    private sealed class LateMutatingMessageContent(Action onRender) : ComponentBase
+    {
+        [Parameter] public VisualChatMessage Message { get; set; } = null!;
+        [Parameter] public EventCallback<(string MessageId, string ToolCallId, bool Approved)> OnToolApproval { get; set; }
+
+        protected override void BuildRenderTree(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder)
+        {
+            // The text of THIS render is read FIRST, then the mutation runs: the parent's
+            // ShouldRender has already run, so the tree below carries the text from BEFORE the
+            // delta, like the production bubble did.
+            var content = Message.Content;
+            onRender();
+
+            builder.OpenElement(0, "div");
+            builder.AddAttribute(1, "class", "message-content-stub");
+            builder.AddContent(2, content);
+            builder.CloseElement();
+        }
+    }
+
+    #endregion
+
     #region Technical notes
 
     /// <summary>

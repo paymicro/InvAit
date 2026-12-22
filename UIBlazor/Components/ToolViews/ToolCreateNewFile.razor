@@ -194,6 +194,8 @@
             return;
         }
 
+        var previousContent = _lastHighlightedContent;
+        var previousLanguage = _lastHighlightedLanguage;
         _lastHighlightedContent = Content;
         _lastHighlightedLanguage = _language;
 
@@ -201,9 +203,12 @@
         {
             await Js.InvokeVoidAsync("highlightCodeElement", _blockId, _language ?? string.Empty, Content);
         }
-        catch (JSException)
+        catch (Exception ex) when (ex is JSException or ObjectDisposedException or OperationCanceledException)
         {
-            // Ignore JS errors during rendering if element is disposed
+            // Ignore JS errors during rendering if element is disposed. The cache is rolled back:
+            // a failed write left marked as done would keep the file unhighlighted for good.
+            _lastHighlightedContent = previousContent;
+            _lastHighlightedLanguage = previousLanguage;
         }
     }
 

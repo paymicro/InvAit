@@ -69,6 +69,27 @@ Consequences when editing:
   `IsStreaming` (or in the `finally` that clears it). Any future mutation outside a stream — a
   recomputed timing, a regenerate path reusing a message — needs its own comparison first.
 
+- **The snapshot is taken from the state the render tree is BUILT from, never in `OnAfterRender`.**
+  The DOM update is an `await`, so a delta that lands in that window is already in the model when
+  `OnAfterRender` runs: it snapshotted the NEW content and the CLOSED stream, cleared the one-shot
+  flags (`_renderRequested`, `VisualChatMessage.IsShouldRender`) and the render the delta had
+  requested was then vetoed by `ShouldRender`. Nothing could recover it — `MarkdownBlock` receives its
+  text as a parameter, so a parent render that never happens leaves the block on the old text. The
+  symptom was the last chunks of the main agent's answer missing from the bubble while the session
+  file was complete. `ChatMessageView.CaptureRenderedState` is therefore called from `ShouldRender`
+  (only when the verdict is "render"): there is no `await` between it and `BuildRenderTree`, so the
+  snapshot cannot observe a mutation the rendered tree did not see, and a notification arriving AFTER
+  the tree was built sets the flags again and guarantees another render. `ThrottledComponentBase`
+  subclasses (`ToolCallBlock`, `SubAgentView`) already work this way — `HasChanges`/`OnRendered` run
+  synchronously inside `ShouldRender`.
+
+  The FIRST render never asks `ShouldRender` (ComponentBase skips it while the component has never
+  rendered), so the snapshot is taken once from `OnParametersSet` as well — otherwise every field
+  stays at its default and the first parent cascade after mount re-renders every bubble of the
+  window for nothing. The trade-off is deliberate: a render aborted by an exception in
+  `BuildRenderTree` has already consumed the snapshot and the flags, so that change is lost — the
+  alternative (snapshot after the render) is the bug this rule exists to prevent.
+
 - **A field written OUTSIDE the render cascade needs its own notification, not a better `ShouldRender`.**
   `HasChanges` is only consulted when something renders the component, and a parent cascade is not a
   delivery mechanism mid-batch: `ToolCallHandler` writes the results from the batch loop and
@@ -149,6 +170,22 @@ because unmounting the body at once kills the closing animation.
 
 The last render before the stream ends is unconditional: `IsStreaming` going false always renders,
 otherwise the closing tokens would be lost.
+
+A write that FAILED must not be remembered as done. The "rendered" state is committed BEFORE the
+interop call — the call is asynchronous, so the gate must see the new baseline immediately or every
+token of a burst would pass `DueForRender` while the round trip is in flight — and rolled back when
+the call throws: left committed, the failure marked the text as already on screen and `ShouldRender`
+then vetoed every later render because `Content == _renderedContent` — the tail stayed missing for
+good. The rollback goes to the last CONFIRMED text (two writes can fail in a row, and the second
+one's "previous" is the first one's unconfirmed claim) and is keyed by a generation counter, not by
+the text, because two renders can carry the same string instance. Cancellation counts as a failure:
+the write did not happen either.
+
+The scope is a THROWN call, not a missing element: the JS side returns silently when the element is
+not in the DOM (`if (!element) return`), so that case still ends as a successful interop and is not
+rolled back. `ToolBashCommand` and `ToolCreateNewFile` keep the same highlight cache and roll it back
+to the previous value on a throw (no generation counter — their writes are serialised by the single
+WASM thread in practice).
 
 **The whole text is parsed, never a chunk.** Incremental chunked parsing was tried and rejected:
 numbered and nested lists break whenever a chunk boundary falls inside them, and a markdown

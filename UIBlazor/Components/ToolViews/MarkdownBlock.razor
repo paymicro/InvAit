@@ -25,6 +25,15 @@
 
     private Timer? _trailingTimer;
 
+    /// <summary>Identity of the last write attempt, so a failed one can be rolled back without
+    /// clobbering a newer render.</summary>
+    private int _renderGeneration;
+
+    /// <summary>Text the DOM is CONFIRMED to hold. A failed write rolls back to THIS, not to its
+    /// own previous value: two writes can fail in a row, and the second one's "previous" is the
+    /// first one's unconfirmed claim.</summary>
+    private string _confirmedContent = string.Empty;
+
     /// <summary>
     /// How much new text justifies a re-render while streaming.
     /// <para>
@@ -103,23 +112,51 @@
         });
     }
 
+    /// <summary>
+    /// Writes the current text into the DOM. The "rendered" state is committed BEFORE the call
+    /// (the gate must see the new baseline at once, or a burst passes <see cref="DueForRender"/>
+    /// for every token) and rolled back on failure - left committed, <see cref="ShouldRender"/>
+    /// would veto every later render and the tail would stay missing for good.
+    /// </summary>
     private async Task RenderAsync()
     {
-        _renderedContent = Content;
+        // The text actually sent: a delta arriving while the call is in flight belongs to the
+        // NEXT render.
+        var text = Content;
+        var previousTicks = _lastRenderTicks;
+        var generation = ++_renderGeneration;
+
+        _renderedContent = text;
         _lastRenderTicks = Environment.TickCount64;
 
         try
         {
-            await Js.InvokeVoidAsync("renderMarkdownToElement", _blockId, Content);
+            await Js.InvokeVoidAsync("renderMarkdownToElement", _blockId, text);
         }
-        catch (JSException)
+        catch (Exception ex) when (ex is JSException or ObjectDisposedException or OperationCanceledException)
         {
-            // Ignore JS errors during rendering if element is disposed
+            // The write did not happen (disposed element, cancelled call): the next render must
+            // retry instead of believing the text is on screen.
+            Rollback(generation, previousTicks);
+            return;
         }
-        catch (ObjectDisposedException)
-        {
-            // The component was removed while the call was in flight.
-        }
+
+        // Same guard as the rollback: an older, slower write must not overwrite a newer one.
+        if (_renderGeneration == generation)
+            _confirmedContent = text;
+    }
+
+    /// <summary>
+    /// Undoes the optimistic commit of a failed write, back to the last CONFIRMED text. Keyed by
+    /// generation, not by text: two renders can carry the same string instance.
+    /// </summary>
+    private void Rollback(int generation, long previousTicks)
+    {
+        if (_renderGeneration != generation)
+            return;
+
+        _renderedContent = _confirmedContent;
+        _lastRenderTicks = previousTicks;
     }
 
     public void Dispose()

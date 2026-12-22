@@ -174,6 +174,9 @@
     /// </summary>
     private bool _renderRequested;
 
+    /// <summary>True once the snapshot exists (the first render never asks ShouldRender).</summary>
+    private bool _hasCapturedState;
+
     /// <summary>
     /// Tooltip of the token badge. Timings.Tokens already includes reasoning tokens
     /// (full generation), so the tooltip only clarifies the breakdown.
@@ -267,7 +270,7 @@
                                tc.Function.Arguments.Length != oldArgsLength;
         }
 
-        return _renderRequested ||
+        var shouldRender = _renderRequested ||
                Message.IsShouldRender ||
                Message.IsStreaming || _oldIsStreaming ||
                Message.IsRetrying || _oldRetryCountdown != Message.RetryCountdown ||
@@ -278,6 +281,43 @@
                Message.Content != _oldContent ||
                subAgentChanged ||
                toolCallsChanged;
+
+        // Snapshot HERE, never in OnAfterRender: the DOM update is an await, so a delta landing in
+        // that window is already in the model when OnAfterRender runs - it snapshotted the new
+        // content, cleared the flags, and the render the delta asked for was vetoed.
+        if (shouldRender)
+            CaptureRenderedState();
+
+        return shouldRender;
+    }
+
+    /// <summary>
+    /// Snapshots the state the render tree is about to be built from and consumes the one-shot
+    /// render flags. Called from <see cref="ShouldRender"/> (no <c>await</c> before
+    /// <c>BuildRenderTree</c>) and once from <see cref="OnParametersSet"/> for the first render,
+    /// which never asks <c>ShouldRender</c>.
+    /// </summary>
+    private void CaptureRenderedState()
+    {
+        _hasCapturedState = true;
+        _renderRequested = false;
+        _oldIsLoading = IsLoading;
+        _oldIsLast = IsLast;
+
+        _oldIsStreaming = Message.IsStreaming;
+        _oldRetryCountdown = Message.RetryCountdown;
+        _oldIsEditing = Message.IsEditing;
+        _oldIsExpanded = Message.IsExpanded;
+        _oldContent = Message.Content;
+
+        // From the model, not from _subAgents: that field is filled in by ShouldRender.
+        var toolCalls = Message.ToolCalls ?? [];
+        _oldSubAgentsState = toolCalls
+            .SelectMany(tc => tc.SubAgents ?? [])
+            .ToDictionary(sa => sa.Id, sa => new SubAgentSnapshot(sa.Status, sa.GetMessageCount(), sa.IsExpanded));
+        _oldToolCallsState = [.. toolCalls.Select(tc =>
+            (tc.Id, tc.ApprovalStatus, tc.Result is not null, tc.ArgumentsOpen, tc.Function.Arguments.Length))];
+        Message.IsShouldRender = false;
     }
 
     /// <summary>
@@ -287,16 +327,26 @@
     /// </summary>
     protected override void OnParametersSet()
     {
-        if (ReferenceEquals(_subscribedMessage, Message))
-            return;
+        if (!ReferenceEquals(_subscribedMessage, Message))
+        {
+            if (_subscribedMessage is not null)
+                _subscribedMessage.Changed -= OnMessageChanged;
 
-        if (_subscribedMessage is not null)
-            _subscribedMessage.Changed -= OnMessageChanged;
+            _subscribedMessage = Message;
 
-        _subscribedMessage = Message;
+            if (_subscribedMessage is not null)
+                _subscribedMessage.Changed += OnMessageChanged;
 
-        if (_subscribedMessage is not null)
-            _subscribedMessage.Changed += OnMessageChanged;
+            // Reused for ANOTHER message: the snapshot describes the old one, so an
+            // identical-looking new message would be vetoed and the DOM would keep the old bubble.
+            _renderRequested = true;
+        }
+
+        // The first render never asks ShouldRender (ComponentBase skips it until the component has
+        // rendered), so the snapshot is taken here once - otherwise every field stays at its
+        // default and the first cascade after mount re-renders every bubble of the window.
+        if (!_hasCapturedState)
+            CaptureRenderedState();
     }
 
     /// <summary>
@@ -316,23 +366,4 @@
             _subscribedMessage.Changed -= OnMessageChanged;
     }
 
-    protected override void OnAfterRender(bool firstRender)
-    {
-        // Фиксируем состояния ПОСЛЕ рендера, чтобы в следующем цикле ShouldRender сравнение работало корректно
-        _renderRequested = false;
-        _oldIsLoading = IsLoading;
-        _oldIsLast = IsLast;
-
-        _oldIsStreaming = Message.IsStreaming;
-        _oldRetryCountdown = Message.RetryCountdown;
-        _oldIsEditing = Message.IsEditing;
-        _oldIsExpanded = Message.IsExpanded;
-        _oldContent = Message.Content;
-        _oldSubAgentsState = _subAgents.ToDictionary(
-            sa => sa.Id,
-            sa => new SubAgentSnapshot(sa.Status, sa.GetMessageCount(), sa.IsExpanded));
-        _oldToolCallsState = [.. (Message.ToolCalls ?? []).Select(tc =>
-            (tc.Id, tc.ApprovalStatus, tc.Result is not null, tc.ArgumentsOpen, tc.Function.Arguments.Length))];
-        Message.IsShouldRender = false;
-    }
 }

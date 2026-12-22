@@ -50,15 +50,18 @@
             return;
         }
 
+        var previous = _lastHighlightedCommand;
         _lastHighlightedCommand = Command;
 
         try
         {
             await Js.InvokeVoidAsync("highlightCodeElement", _blockId, "bash", Command);
         }
-        catch (JSException)
+        catch (Exception ex) when (ex is JSException or ObjectDisposedException or OperationCanceledException)
         {
-            // Элемент уже удалён (Dispose) — подсветка не нужна
+            // Элемент уже удалён (Dispose) — подсветка не нужна. Кэш откатывается, иначе
+            // провалившаяся запись осталась бы «уже подсвеченной» навсегда.
+            _lastHighlightedCommand = previous;
         }
     }
 

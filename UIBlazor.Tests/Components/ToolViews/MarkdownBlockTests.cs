@@ -223,6 +223,61 @@ public class MarkdownBlockTests : BunitContext
         Assert.Single(invocations);
     }
 
+    /// <summary>
+    /// A write that FAILED must not be remembered as done: the "rendered" state used to be
+    /// committed before the interop call and never rolled back, so a JS failure left the block
+    /// believing the text was on screen and <c>ShouldRender</c> vetoed every later render.
+    /// </summary>
+    [Fact]
+    public void FailedJsRender_IsRetriedOnTheNextRender()
+    {
+        // Arrange - the first write fails.
+        var handler = JSInterop.SetupVoid(_jsFunction, _ => true);
+        handler.SetException(new JSException("element is disposed"));
+
+        var cut = Render<MarkdownBlock>(parameters => parameters
+            .Add(p => p.Content, "tail"));
+
+        Assert.Single(JSInterop.Invocations[_jsFunction]);
+
+        // Act - the bridge is healthy again and the same text is rendered once more.
+        handler.SetVoidResult();
+        cut.Render(parameters => parameters
+            .Add(p => p.Content, "tail"));
+
+        // Assert - the text was written, not skipped as "already rendered".
+        Assert.Equal(2, JSInterop.Invocations[_jsFunction].Count);
+        Assert.Equal("tail", JSInterop.Invocations[_jsFunction][^1].Arguments[1]);
+    }
+
+    /// <summary>
+    /// Two failures in a row must not leave the block claiming a text the DOM never received: the
+    /// rollback goes to the last CONFIRMED text, not to the failed write's own previous value (the
+    /// second write's "previous" is the first write's unconfirmed claim).
+    /// </summary>
+    [Fact]
+    public void TwoFailedJsRendersInARow_DoNotLeaveAnUnconfirmedTextAsRendered()
+    {
+        // Arrange - every write fails.
+        var handler = JSInterop.SetupVoid(_jsFunction, _ => true);
+        handler.SetException(new JSException("bridge is down"));
+
+        var cut = Render<MarkdownBlock>(parameters => parameters
+            .Add(p => p.Content, "first"));
+
+        cut.Render(parameters => parameters
+            .Add(p => p.Content, "second"));
+
+        // Act - the bridge recovers and the text goes back to a value that was never written.
+        handler.SetVoidResult();
+        cut.Render(parameters => parameters
+            .Add(p => p.Content, "first"));
+
+        // Assert - the write happened: "first" is not remembered as already rendered.
+        Assert.Equal("first", JSInterop.Invocations[_jsFunction][^1].Arguments[1]);
+        Assert.Equal(3, JSInterop.Invocations[_jsFunction].Count);
+    }
+
     [Fact]
     public void ShouldSwallowJsException()
     {
