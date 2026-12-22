@@ -15,10 +15,10 @@ namespace ToolCore;
 /// told to check its <c>path</c>.
 ///
 /// What it decides, so the host does not have to: a non-object entry is refused before any file is
-/// touched; <c>null</c>, <c>0</c> and negatives all mean "no range" and collapse to ONE number before
-/// the dedup key, because two spellings of one read must not produce two entries; the key is the whole
-/// request, since two ranges of one file are two different reads; and a range that is not a plain line
-/// number is refused rather than folded to "no range", which answered with the entire file.
+/// touched; <c>null</c>, <c>0</c>, <c>1</c> and negatives all mean "no range" and collapse to ONE number
+/// before the dedup key, because two spellings of one read must not produce two entries; the key is the
+/// whole request, since two ranges of one file are two different reads; and a range that is not a plain
+/// line number is refused rather than folded to "no range", which answered with the entire file.
 /// </summary>
 public static class ReadFilesPayload
 {
@@ -34,6 +34,22 @@ public static class ReadFilesPayload
     /// not serve it anyway. Shared with the VS Code host (<c>MAX_LINE_NUMBER</c> in <c>fileOps.ts</c>).
     /// </summary>
     public const int MaxLineNumber = 100_000;
+
+    /// <summary>
+    /// The <c>StartLine</c> a read reports for a slice that started at <paramref name="skipCount"/> and
+    /// took <paramref name="lineCount"/> lines: <c>null</c> ONLY for a whole-file read, which is the
+    /// single shape the formatter prints unnumbered (a TRUNCATED whole-file read carries
+    /// <c>TotalLines</c> and is numbered anyway).
+    /// <para>
+    /// A <c>lineCount</c> read from the top of the file is a SLICE that starts at line 1, and it must
+    /// say so: it used to arrive as <c>null</c> — the same value a whole-file read carries — so the
+    /// model got 10 unnumbered lines it could not tell from a 500-line file.
+    /// </para>
+    /// </summary>
+    /// <param name="skipCount">Lines skipped before the slice; 0 or more.</param>
+    /// <param name="lineCount">Lines asked for, or a non-positive value for "no count".</param>
+    public static int? SliceStartLine(int skipCount, int lineCount)
+        => skipCount > 0 || lineCount > 0 ? skipCount + 1 : null;
 
     /// <summary>Reads <c>files</c> into the list of reads to serve.</summary>
     /// <param name="value">The raw payload value (<see cref="JsonElement"/> for a real call).</param>
@@ -85,7 +101,11 @@ public static class ReadFilesPayload
                     return false;
                 }
 
-                entry.StartLine = entry.StartLine is > 0 ? entry.StartLine : -1;
+                // `1` is the same slice as "no range" (skipCount 0), so it folds to the SAME number
+                // BEFORE the dedup key: `{startLine: null, lineCount: 2}` and `{startLine: 1, lineCount: 2}`
+                // are one read, and two entries of it printed two identical `### path (lines 1-2)` headers.
+                // `lineCount` is a COUNT, not a coordinate — `lineCount: 1` is one line and stays.
+                entry.StartLine = entry.StartLine is > 1 ? entry.StartLine : -1;
                 entry.LineCount = entry.LineCount is > 0 ? entry.LineCount : -1;
 
                 var key = $"{entry.Path.ToLowerInvariant()}|{entry.StartLine}|{entry.LineCount}";

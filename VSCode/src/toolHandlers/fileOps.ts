@@ -143,7 +143,8 @@ export function readFiles(params: any, workspaceRoot: string): ToolResult {
     // absence with an empty string, and refusing that punished a synonym of a legal call (the C#
     // host folds it the same way in `JsonShape.ReadLineNumber`). Any other value is a REFUSAL,
     // not a silent "no range": folding `1.5`, `"3"` or `3000000000` to -1 answered with the
-    // ENTIRE file. Refuse, never round.
+    // ENTIRE file. Refuse, never round. `startLine: 1` is folded to -1 by the caller (same slice as
+    // "no range"); `lineCount: 1` is a real count and is NOT folded.
     const parseRange = (
         value: unknown,
         field: string,
@@ -198,7 +199,15 @@ export function readFiles(params: any, workspaceRoot: string): ToolResult {
             return { success: false, error: `Failed to read 'files': ${lineCount.reason}` };
         }
 
-        planned.push({ path: readProperty(f, 'path'), startLine: startLine.value, lineCount: lineCount.value });
+        // `1` is the same slice as "no range" (skipCount 0), so it folds to the SAME number BEFORE the
+        // dedup key: `{startLine: null, lineCount: 2}` and `{startLine: 1, lineCount: 2}` are one read,
+        // and two entries of it printed two identical `### path (lines 1-2)` headers. `lineCount` is a
+        // COUNT, not a coordinate — `lineCount: 1` is one line and stays.
+        planned.push({
+            path: readProperty(f, 'path'),
+            startLine: startLine.value > 1 ? startLine.value : -1,
+            lineCount: lineCount.value,
+        });
     }
 
     // Deduplicate by the WHOLE request: two ranges of one file are two different reads.
@@ -259,7 +268,11 @@ export function readFiles(params: any, workspaceRoot: string): ToolResult {
 
             const entry: any = { path: p, lines: sliced };
 
-            if (skipCount > 0) {
+            // A SLICE starts here — including a `lineCount` read from the top of the file, whose start
+            // is line 1. `undefined` means "the whole file", and that is the only thing the formatter
+            // may print unnumbered: a `lineCount` read used to arrive without `startLine` too, so its
+            // lines were indistinguishable from a whole file's. The C# host does the same.
+            if (skipCount > 0 || lineCount > 0) {
                 entry.startLine = skipCount + 1;
             }
 

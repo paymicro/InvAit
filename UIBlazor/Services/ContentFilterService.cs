@@ -44,14 +44,14 @@ public class ContentFilterService(ICommonSettingsProvider commonSettingsProvider
             return content;
 
         // Even when filtering is disabled, structured FileContent JSON must be
-        // formatted into human-readable text with line numbers for the LLM.
+        // formatted into the text the model reads (see FileContentFormatter.Format).
         if (!settings.IsEnabled)
-            return FileContentFormatter.FormatContent(content);
+            return FileContentFormatter.FormatContent(content, toolName);
 
         // Try structured FileContent[] first
         var files = FileContentFormatter.TryDeserialize(content);
         if (files is not null)
-            return FileContentFormatter.Format(FilterFileContents(files, settings));
+            return FileContentFormatter.Format(FilterFileContents(files, settings), toolName);
 
         // Fallback: raw text filtering (for non-file tools, old sessions, etc.)
         return FilterRawText(content, settings);

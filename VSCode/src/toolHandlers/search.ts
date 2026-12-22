@@ -105,10 +105,16 @@ export function grep(params: any, workspaceRoot: string): ToolResult {
                     const marker = i === matchIdx ? '>' : ' ';
                     const lineNum = String(i + 1).padStart(4, ' ');
                     let lineContent = lines[i];
+                    // Same cut as the C# host (`TruncateLine`): 200 characters INCLUDING the `...`.
+                    // A hard `substring(0, 200)` printed a row that ended mid-word with no sign of
+                    // the cut, so the two hosts disagreed about the very line they both print.
                     if (lineContent.length > 200) {
-                        lineContent = lineContent.substring(0, 200);
+                        lineContent = lineContent.substring(0, 197) + '...';
                     }
-                    output += `${marker} ${lineNum} | ${lineContent}\n`;
+                    // The SEPARATOR is the one `read_files` prints (`N:line`), so a numbered line
+                    // reads the same in both tools. The padding and the `>` marker stay: they are
+                    // grep's own, and the marker is what names the matching line.
+                    output += `${marker} ${lineNum}:${lineContent}\n`;
                 }
                 output += '---\n';
             }

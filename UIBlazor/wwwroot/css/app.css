@@ -385,7 +385,7 @@ code.hljs {
 /* The technical note's text is a raw diagnostic line, not a statistic: it may be long and
    must wrap instead of being clipped (the reason is what the user needs to read). */
 .divider-row-text--wrap {
-    white-space: normal;
+    white-space: pre-line;
     overflow-wrap: anywhere;
 }
 

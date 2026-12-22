@@ -8,7 +8,7 @@ namespace Shared.Contracts;
 /// Instead of embedding line numbers and markdown fences on the VS side,
 /// the raw lines are sent as a JSON array so that the Blazor frontend can
 /// apply content filtering (strip comments, etc.) on clean text before
-/// adding line numbers for display / LLM consumption.
+/// formatting it for the model (<c>FileContentFormatter</c>).
 /// </summary>
 public class FileContent
 {
@@ -29,7 +29,10 @@ public class FileContent
 
     /// <summary>
     /// 1-based start line of the returned slice (for pagination).
-    /// <c>null</c> or <c>1</c> when reading from the beginning.
+    /// <c>null</c> means the WHOLE file was read — the only shape the formatter prints unnumbered,
+    /// unless <see cref="TotalLines"/> marks it as truncated. A slice that starts at the top of the
+    /// file carries <c>1</c>, which is what makes a <c>lineCount</c> read distinguishable from a
+    /// whole-file read.
     /// </summary>
     [JsonPropertyName("startLine")]
     public int? StartLine { get; set; }

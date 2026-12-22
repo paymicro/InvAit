@@ -336,7 +336,7 @@ and a `$[0]` index instead; both tools now say which entry, which field and whic
 | `files` is not an array | `Failed to read 'files': expected a JSON array, received the string "oops". Nothing was read.` |
 | an element is `null`, a string or a number | `Failed to read 'files': entry 2 of 3 must be a JSON object with a 'path', received null. Nothing was read.` |
 | `path` missing, `null`, blank or not a string | `Failed to read 'files': entry 1 of 2 has no 'path'. Each entry needs a 'path' string. Nothing was read.` |
-| `startLine` / `lineCount` is not a whole number or null | `Failed to read 'files': entry 1 of 2: 'startLine' must be an integer or null, received the string "3". Nothing was read.` |
+| `startLine` / `lineCount` is not a whole number or null | `Failed to read 'files': entry 1 of 2: 'startLine' must be a whole line number between 1 and 100000, written as plain digits, or null for no range, received the string "3". Nothing was read.` |
 | the same, past `MaxLineNumber` | `Failed to read 'files': entry 1 of 2: 'lineCount' must be a whole line number between 1 and 100000, written as plain digits, or null for no range, received the number 3000000000. Nothing was read.` |
 
 Invariants, and the failure each one prevents:
@@ -346,10 +346,68 @@ Invariants, and the failure each one prevents:
   path has no range and no file, and letting it reach `GetAbsolutePath` outside the per-file `try`
   made `{"files":[{"path":""},{"path":"a.cs"}]}` answer the bare `Path cannot be null or empty.`
   with `a.cs` never read. The batch is refused up front instead, and nothing is read.
-- **`null`, `0` and `-1` are ONE request.** They collapse to `-1` before the dedup key is computed.
-  Two spellings of the same read produced two identical entries, and the model paid for both.
+- **`null`, `0`, `1` and `-1` are ONE request.** They collapse to `-1` before the dedup key is computed.
+  Two spellings of the same read produced two identical entries, and the model paid for both. `1` is
+  folded because it is the SAME slice as "no range" (skipCount 0), so `{startLine: null, lineCount: 2}`
+  and `{startLine: 1, lineCount: 2}` are one read — otherwise the answer carried two entries of one file
+  whose headers were identical. `lineCount: 1` is a COUNT, not a coordinate, and is NOT folded.
 - **The dedup key is the WHOLE request** — case-insensitive path plus both bounds. A path-only key
   silently dropped the second range of a file, i.e. answered a shorter request than was sent.
+- **The answer's SHAPE follows the unix tools the model already knows** (`FileContentFormatter`).
+  A numbered line is `N:line` (as `grep -n` prints), and a file's NAME is printed only when the answer
+  needs it. So: one file read in full through `read_files` is the file itself — no header, no numbers,
+  no fence, what `cat` gives; one file read as a SLICE is numbered from its `startLine` and unnamed;
+  several entries are each named `### path` and numbered; an error entry keeps its `### path` (the
+  error text names no file) and an empty file keeps it too (it would otherwise format to an empty
+  string). A number is the ORDINAL of the line in what the model received, starting from the slice's
+  `startLine` — a whole file on its own needs no ordinal, a slice does, and so does any answer with
+  several entries. It is NOT a claim about the file on disk: with the content filter on, the
+  stripped lines are gone from the list and the ordinals close up (see the FILTERED bullet below).
+- **`grep` prints the SAME `N:line` separator.** It used to print `%4d | line`, so the model met two
+  conventions for one idea. Only the SEPARATOR is shared: `grep` keeps its 4-wide padding and its `>`
+  marker (which names the matching line; the context lines around it are unmarked), and `Matches: N` /
+  `### path` / `---` between groups are unchanged. The unification stops here on purpose —
+  `find_references` (`path:line | code`) and `get_errors` (`path | line:N`) still print `|`, and this
+  bullet does not claim otherwise. Both hosts print the separator (`ToolExecutor.GrepSearchAsync`,
+  `search.ts`); only the VS Code host has a test on it — the .NET host has no test harness. A line
+  longer than 200 characters is cut the same way in both: 197 characters plus `...`, so the row the
+  model reads does not depend on which IDE it runs in.
+- **The name is printed whenever the model did not supply it.** `read_files` carries the path in its
+  arguments, so its answer may omit the header; `read_open_file` takes NO arguments (the path comes
+  from the IDE), so its answer must name the file — a bare content block reaches the model with no
+  way to attribute it, and a sub-agent has no "active file" block in its prompt either. The tool name
+  is therefore a parameter of `Format`/`FormatContent`, and a caller that passes none gets the SAFE
+  shape: a missing name is unrecoverable, a redundant one costs a few tokens.
+- **A slice is marked by `StartLine`, including a slice that starts at line 1.** The hosts set it
+  whenever the read was a SLICE — `lineCount` set, or `startLine` past the top — so a `lineCount: 10`
+  read of a 500-line file carries `startLine: 1` and is numbered. Without that it arrived as `null`,
+  the same value a whole-file read carries, and the model could not tell 10 lines from 500. `null`
+  therefore means "the whole file" and is the ONLY thing printed unnumbered. The rule is one function,
+  `ReadFilesPayload.SliceStartLine` in `ToolCore` (the .NET host has no test harness, so the
+  decision lives where `ToolCore.Tests` can pin it); the VS Code host repeats the same condition in
+  `fileOps.ts` and pins it in `fileOps.test.ts`.
+- **A path that appears more than once gets its range in the header**: `### path (lines 3-7)`. The
+  range is a DISAMBIGUATOR, not a decoration — a unique path keeps the bare `### path`, and an entry
+  with no slice (an error, an empty file) has no range to name. The old rule keyed on
+  `StartLine is not null`, which could not see two slices that both start at line 1: they printed two
+  byte-identical headers and the model could not tell which slice was which. A TRUNCATED read counts
+  as a slice for the same reason: `TotalLines` is set only when the read hit the 2000-line cap, so
+  its lines are numbered even when `StartLine` is absent.
+- **Two FAILED reads of one file stay indistinguishable.** The hosts do not carry the requested
+  range onto a failure — `FileContent.StartLine` is the start of the returned SLICE and a failure
+  has none — so `### path` is printed twice with no range. Accepted: inventing a field that reports
+  a range nobody returned would lie about what was read.
+- **The numbers are the FILTERED ordinals, not the file's line numbers.** `ContentFilterService`
+  strips comment and blank lines and copies `StartLine` verbatim, so with the filter on `N:line`
+  counts the lines that survived: line 7 of the file can be printed as `3:`. The map is honest about
+  what the model RECEIVED — a number pointing at the original file would name a line the model
+  cannot see — but it must not be read as a coordinate in the file.
+- **The truncation notice inherits that, and it is a known rough edge.** `Use startLine=N` is
+  computed from the same ordinals (`SliceRange`), so with the filter on it offers a `startLine` that
+  is too large for the real file: a filtered read of lines 1-2000 suggests `startLine=1501`. The
+  notice is only a HINT for the next read, and the alternative — reporting the file's real line
+  numbers — would disagree with the `N:line` labels printed right above it. Left as is, written
+  down so the next reader does not "fix" one half of the pair.
 - **A range is refused, never folded.** Folding `1.5`, `"3"` or `3000000000` to "no range" answered
   with the ENTIRE file — far more text than was asked for — while the other host refused the call.
 - **A line number must be a PLAIN INTEGER, and is bounded.** The test is `TryGetInt32` on the
@@ -357,7 +415,7 @@ Invariants, and the failure each one prevents:
   PARSED value: every API that reads a fraction rounds first (`TryGetDecimal` keeps 28–29 significant
   digits), so `1e-29` arrived as `0` — "no range", i.e. the whole file — and 29 nines as `1`. An
   integer parse never looks at a fraction, so that hazard is unreachable rather than merely avoided.
-  The cost is a refused SPELLING (`118.0`, `1e2`). The bound (`MaxLineNumber`, 10 000) answers a
+  The cost is a refused SPELLING (`118.0`, `1e2`). The bound (`MaxLineNumber`, 100 000) answers a
   number past it with the allowed range, which is also what makes the single sentence honest.
 - **Property names are read ignoring case**, as `System.Text.Json` did with
   `PropertyNameCaseInsensitive` and as the approval card does with `OrdinalIgnoreCase`. A

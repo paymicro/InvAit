@@ -457,8 +457,9 @@
                         ["files"] = new List<ReadFileParams> { new() { Path = fileToken.FilePath } }
                     }));
 
-                // Apply content filter: formats structured FileContent JSON into
-                // human-readable markdown with line numbers, and strips comments etc. if enabled.
+                // Apply content filter: formats structured FileContent JSON for the model
+                // (a single whole file is raw text; a slice or a multi-file answer is numbered)
+                // and strips comments etc. if enabled.
                 fileToken.FileContent = ContentFilter.Filter(readFileTool.Result, BuiltInToolEnum.ReadFiles);
             }
         }
@@ -472,10 +473,25 @@
             messageBuilder.AppendLine(_currentInput.Trim());
         }
 
-        // Добавляем файлы с их содержимым
+        // Добавляем файлы с их содержимым.
+        // Путь печатается ЗДЕСЬ, а не форматтером: `@file` удаляет упоминание из ввода, а ответ
+        // read_files на ОДИН файл целиком — это сырой текст без заголовка. Без этой строки модель
+        // получала бы содержимое файла, не зная, какого именно, а два `@file` склеивались бы без
+        // разделителя вообще. Заголовок уже мог напечатать форматтер (упавшая или пустая запись
+        // показывает только его) — второй раз путь не печатаем.
         foreach (var fileToken in _tokens.OfType<FileToken>())
         {
-            messageBuilder.Append(fileToken.FileContent);
+            var content = fileToken.FileContent ?? string.Empty;
+            // A LINE comparison, not a prefix one: a file whose first line happens to start with
+            // `### <its own path>` (a `.bak` sibling, a self-referential heading) must not suppress
+            // the header — the model would attribute the content to the wrong file.
+            var firstLine = content.Split('\n', 2)[0].TrimEnd('\r');
+            if (firstLine != $"### {fileToken.FilePath}")
+                messageBuilder.AppendLine($"### {fileToken.FilePath}");
+
+            messageBuilder.Append(content);
+            if (!content.EndsWith('\n'))
+                messageBuilder.AppendLine();
         }
 
         var message = messageBuilder.ToString();

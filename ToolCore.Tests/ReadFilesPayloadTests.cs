@@ -167,6 +167,7 @@ public class ReadFilesPayloadTests
 
     [Theory]
     [InlineData("118", 118)]
+    [InlineData("1", -1)] // `1` is the same slice as "no range" (skipCount 0), so it folds too
     [InlineData("0", -1)]
     [InlineData("-1", -1)]
     [InlineData("-3", -1)] // negative means "no range" and is normalised, not refused
@@ -177,6 +178,19 @@ public class ReadFilesPayloadTests
 
         Assert.Null(refusal);
         Assert.Equal(expected, Assert.Single(files).StartLine);
+    }
+
+    [Fact]
+    public void TryParse_LineCountOne_IsACountNotACoordinate_AndStays()
+    {
+        // `startLine: 1` folds to "no range" because it is the same SLICE; `lineCount: 1` is one
+        // line and folding it would answer with the whole file.
+        Assert.True(Parse("[{\"path\":\"a.cs\",\"startLine\":1,\"lineCount\":1}]", out var files, out var refusal));
+
+        Assert.Null(refusal);
+        var entry = Assert.Single(files);
+        Assert.Equal(-1, entry.StartLine);
+        Assert.Equal(1, entry.LineCount);
     }
 
     /// <summary>
@@ -251,14 +265,32 @@ public class ReadFilesPayloadTests
     public void TryParse_TwoRangesOfOneFile_StayTwoReads()
     {
         Assert.True(Parse(
-            "[{\"path\":\"a.cs\",\"startLine\":1,\"lineCount\":10}," +
+            "[{\"path\":\"a.cs\",\"startLine\":2,\"lineCount\":10}," +
             "{\"path\":\"a.cs\",\"startLine\":100,\"lineCount\":10}]",
             out var files,
             out _));
 
         Assert.Equal(2, files.Count);
-        Assert.Equal(1, files[0].StartLine);
+        Assert.Equal(2, files[0].StartLine);
         Assert.Equal(100, files[1].StartLine);
+    }
+
+    [Fact]
+    public void TryParse_StartLineOneAndNoRange_WithSameCount_CollapseIntoOneEntry()
+    {
+        // Both spellings ask for the SAME slice (skipCount 0), so they must reach the same dedup key:
+        // otherwise the answer carries two entries of one file whose headers are identical.
+        Assert.True(Parse(
+            "[{\"path\":\"a.cs\",\"startLine\":null,\"lineCount\":2}," +
+            "{\"path\":\"a.cs\",\"startLine\":1,\"lineCount\":2}," +
+            "{\"path\":\"a.cs\",\"startLine\":0,\"lineCount\":2}]",
+            out var files,
+            out var refusal));
+
+        Assert.Null(refusal);
+        var entry = Assert.Single(files);
+        Assert.Equal(-1, entry.StartLine);
+        Assert.Equal(2, entry.LineCount);
     }
 
     [Theory]
@@ -286,6 +318,23 @@ public class ReadFilesPayloadTests
         Assert.True(Parse("[{\"path\":\"b.cs\"},{\"path\":\"a.cs\"}]", out var files, out _));
 
         Assert.Equal(new[] { "b.cs", "a.cs" }, new[] { files[0].Path, files[1].Path });
+    }
+
+    // ── the slice marker the formatter reads ─────────────────────────────────────
+
+    [Theory]
+    [InlineData(0, -1, null)]  // whole file: the ONLY shape printed unnumbered
+    [InlineData(0, 0, null)]   // the same, spelled as 0
+    [InlineData(0, 10, 1)]     // `lineCount` from the top is a SLICE that starts at line 1
+    [InlineData(0, 1, 1)]      // `lineCount: 1` is a count, not a coordinate — still a slice
+    [InlineData(9, -1, 10)]    // `startLine: 10` with no count
+    [InlineData(9, 5, 10)]     // both bounds
+    public void SliceStartLine_MarksASlice_AndOnlyAWholeFileIsNull(int skipCount, int lineCount, int? expected)
+    {
+        // A `lineCount` read from the top of the file used to arrive with `null` — the same value a
+        // whole-file read carries — so the formatter printed it unnumbered and the model could not
+        // tell 10 lines from a 500-line file. The VS Code host pins the same rule in `fileOps.test.ts`.
+        Assert.Equal(expected, ReadFilesPayload.SliceStartLine(skipCount, lineCount));
     }
 
     // ── parity with the approval card and with the other host ────────────────────

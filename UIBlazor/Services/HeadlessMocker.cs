@@ -223,13 +223,12 @@ public class HeadlessMocker
             BuiltInToolEnum.ReadFiles => new VsToolResult
             {
                 Result = """
-                            File content
-                            1 |namespace UIBlazor.Components;
-                            2 |// just comment for read file
-                            3 |public partial class AIChat : TestComponent
-                            4 |{
-                            5 |    private List<ChatMessage> Messages { get; set; } = [];
-                            6 |}
+                            namespace UIBlazor.Components;
+                            // just comment for read file
+                            public partial class AIChat : TestComponent
+                            {
+                                private List<ChatMessage> Messages { get; set; } = [];
+                            }
                             """
             },
             BuiltInToolEnum.EditFile => new VsToolResult

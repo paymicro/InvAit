@@ -115,6 +115,27 @@ describe('search', () => {
             expect(result.payload).to.include('line2');
             // Context line after
             expect(result.payload).to.include('line4');
+            // A numbered line is `N:line` — the SAME separator `read_files` prints, so the model
+            // reads one convention across both tools. The `>` marker still names the match itself.
+            expect(result.payload).to.include('>    3:TODO: fix this');
+            expect(result.payload).to.not.include(' | ');
+        });
+
+        it('should cut a long line at 200 characters with an ellipsis, like the C# host', () => {
+            // The two hosts print the SAME row, so the cut has to match too: 197 characters plus
+            // `...`. A hard `substring(0, 200)` ended the row mid-word with no sign of the cut.
+            const longLine = 'x'.repeat(300);
+            (fsStub.readdirSync as sinon.SinonStub).returns([
+                dirent('code.ts', false),
+            ]);
+            (fsStub.readFileSync as sinon.SinonStub).returns(`TODO ${longLine}`);
+
+            const payload = JSON.stringify({ regex: 'TODO', contextLines: 0 });
+            const result = toolHandlers.dispatchTool('grep', payload, WORKSPACE);
+
+            expect(result.success).to.be.true;
+            expect(result.payload).to.include(`>    1:TODO ${'x'.repeat(192)}...`);
+            expect(result.payload).to.not.include('x'.repeat(193));
         });
 
         it('should return "No matches found" when no matches', () => {

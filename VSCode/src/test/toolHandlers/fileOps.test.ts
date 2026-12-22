@@ -118,6 +118,30 @@ describe('fileOps', () => {
             expect(parsed[1].startLine).to.equal(4);
         });
 
+        it('should collapse startLine 1 into "no range" before the dedup key', () => {
+            // `1` and "no range" ask for the SAME slice (skipCount 0), so they must reach the same
+            // dedup key: otherwise the answer carries two entries of one file whose headers are
+            // identical. `lineCount: 1` is a COUNT and stays — it is not folded.
+            (fsStub.existsSync as sinon.SinonStub).returns(true);
+            (fsStub.readFileSync as sinon.SinonStub).returns('a\nb\nc');
+
+            const payload = JSON.stringify({
+                files: [
+                    { path: 'src/File.ts', startLine: null, lineCount: 2 },
+                    { path: 'src/File.ts', startLine: 1, lineCount: 2 },
+                    { path: 'src/File.ts', startLine: 0, lineCount: 2 },
+                ]
+            });
+            const result = toolHandlers.dispatchTool('read_files', payload, WORKSPACE);
+
+            const parsed = JSON.parse(result.payload!);
+            expect(parsed).to.have.length(1);
+            expect(parsed[0].lines).to.deep.equal(['a', 'b']);
+            // The answer is a SLICE that starts at line 1, and says so: `startLine: 1` is what makes
+            // it distinguishable from a whole-file read (which carries no `startLine` at all).
+            expect(parsed[0].startLine).to.equal(1);
+        });
+
         it('should still dedupe the exact same range twice', () => {
             (fsStub.existsSync as sinon.SinonStub).returns(true);
             (fsStub.readFileSync as sinon.SinonStub).returns('a\nb\nc');
@@ -166,7 +190,9 @@ describe('fileOps', () => {
 
             const parsed = JSON.parse(result.payload!);
             expect(parsed[0].lines).to.deep.equal(['a', 'b']);
-            expect(parsed[0].startLine).to.be.undefined;
+            // A `lineCount` read from the top is a SLICE, not a whole file: without `startLine: 1`
+            // the formatter printed it unnumbered, indistinguishable from a 4-line file read in full.
+            expect(parsed[0].startLine).to.equal(1);
         });
 
         // --- encoding ---------------------------------------------------------
@@ -1736,6 +1762,23 @@ describe('fileOps argument tolerance', () => {
         const parsed = JSON.parse(result.payload!);
         expect(parsed).to.have.length(1);
         expect(parsed[0].lines).to.deep.equal(['a', 'b', 'c']);
+    });
+
+    it('should NOT fold lineCount 1 — it is a count, not a coordinate', () => {
+        // `startLine: 1` folds to "no range" because it is the same SLICE; `lineCount: 1` is one
+        // line, and folding it would answer with the whole file.
+        (fsStub.existsSync as sinon.SinonStub).returns(true);
+        (fsStub.readFileSync as sinon.SinonStub).returns('a\nb\nc');
+
+        const payload = JSON.stringify({
+            files: [{ path: 'src/File.ts', startLine: 1, lineCount: 1 }]
+        });
+        const result = toolHandlers.dispatchTool('read_files', payload, WORKSPACE);
+
+        const parsed = JSON.parse(result.payload!);
+        expect(parsed).to.have.length(1);
+        expect(parsed[0].lines).to.deep.equal(['a']);
+        expect(parsed[0].startLine).to.equal(1);
     });
 
     it('should cap a read with no lineCount at 2000 lines and honour an explicit count', () => {

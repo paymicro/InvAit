@@ -1118,7 +1118,9 @@ public class AiChatInputTests : BunitContext
         string? sentMessage = null;
 
         var rawJson = "[{\"path\":\"test.cs\",\"lines\":[\"code line\"]}]";
-        var formattedContent = "### test.cs\n```\n1 | code line\n```\n";
+        // The formatter's shape for ONE file read in full: raw text, no header, no numbers.
+        // The path is printed by the message builder, not by the formatter — see the assert below.
+        var formattedContent = "code line" + Environment.NewLine;
 
         _mockVsBridge.Setup(x => x.ExecuteToolAsync(
                 BuiltInToolEnum.ReadFiles,
@@ -1126,7 +1128,7 @@ public class AiChatInputTests : BunitContext
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new VsToolResult { Result = rawJson });
 
-        // Mock filter: formats JSON into markdown with line numbers
+        // Mock filter: formats JSON into the text the model reads (one whole file -> raw text)
         _mockContentFilter.Setup(x => x.Filter(rawJson, BuiltInToolEnum.ReadFiles))
             .Returns(formattedContent);
 
@@ -1144,9 +1146,125 @@ public class AiChatInputTests : BunitContext
 
         // Assert - filter was called and formatted content was sent
         _mockContentFilter.Verify(x => x.Filter(rawJson, BuiltInToolEnum.ReadFiles), Times.Once);
-        Assert.Contains("### test.cs", sentMessage);
-        Assert.Contains("1 | code line", sentMessage);
+        // `@file` removes the mention from the input, and a whole-file answer carries no header,
+        // so the message builder is the ONLY place the file name can come from. The path is the
+        // token's (the mocked solution tree's), NOT the one inside the tool's JSON.
+        Assert.Contains("### C:/TestProject/TestFile.cs", sentMessage);
+        Assert.Contains("code line", sentMessage);
         Assert.DoesNotContain(rawJson, sentMessage);
+        // EXACTLY one header: the builder skips its own when the formatter already printed one, so
+        // a failed or empty entry (which the formatter names) is not named twice.
+        Assert.Equal(1, sentMessage!.Split("### ").Length - 1);
+    }
+
+    [Fact]
+    public async Task OnSendClick_FileContentAlreadyNamed_DoesNotRepeatTheHeader()
+    {
+        // A failed or empty entry is named by the FORMATTER (the error text names no file), so the
+        // message builder must not print the path a second time — the model would read two headers
+        // for one file and take them for two entries. The formatter's own naming is pinned in
+        // `FileContentFormatterTests`; the mock here returns a pre-built string, so what this test
+        // exercises is the BUILDER's skip logic.
+        string? sentMessage = null;
+
+        var rawJson = "[{\"path\":\"test.cs\",\"error\":\"File doesn't exist.\"}]";
+        var formattedContent = "### C:/TestProject/TestFile.cs" + Environment.NewLine +
+                               "File doesn't exist." + Environment.NewLine;
+
+        _mockVsBridge.Setup(x => x.ExecuteToolAsync(
+                BuiltInToolEnum.ReadFiles,
+                It.IsAny<string>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new VsToolResult { Result = rawJson });
+
+        _mockContentFilter.Setup(x => x.Filter(rawJson, BuiltInToolEnum.ReadFiles))
+            .Returns(formattedContent);
+
+        var cut = Render<AiChatInput>(parameters => parameters
+            .Add(p => p.SendMessage, EventCallback.Factory.Create<OutgoingMessage>(this, msg => sentMessage = msg.Text)));
+
+        var textarea = cut.Find("textarea.text-input");
+
+        await cut.InvokeAsync(() => textarea.Input("@"));
+        await cut.InvokeAsync(() => textarea.KeyDown("Enter"));
+
+        // Act - send
+        await cut.InvokeAsync(() => textarea.KeyDown("Enter"));
+
+        // Assert
+        Assert.Equal(1, sentMessage!.Split("### ").Length - 1);
+        Assert.Contains("File doesn't exist.", sentMessage);
+    }
+
+    [Fact]
+    public async Task OnSendClick_ContentStartingWithALongerHeader_StillGetsItsOwnHeader()
+    {
+        // The skip is an EQUALITY test on the first line, not a prefix test: a file whose first line
+        // merely STARTS with `### <its own path>` (a `.bak` sibling, a self-referential heading) is
+        // not a header for this file, and suppressing the builder's header would make the model
+        // attribute the content to the wrong path.
+        string? sentMessage = null;
+
+        var rawJson = "[{\"path\":\"test.cs\",\"lines\":[\"### C:/TestProject/TestFile.cs.bak\"]}]";
+        var formattedContent = "### C:/TestProject/TestFile.cs.bak" + Environment.NewLine;
+
+        _mockVsBridge.Setup(x => x.ExecuteToolAsync(
+                BuiltInToolEnum.ReadFiles,
+                It.IsAny<string>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new VsToolResult { Result = rawJson });
+
+        _mockContentFilter.Setup(x => x.Filter(rawJson, BuiltInToolEnum.ReadFiles))
+            .Returns(formattedContent);
+
+        var cut = Render<AiChatInput>(parameters => parameters
+            .Add(p => p.SendMessage, EventCallback.Factory.Create<OutgoingMessage>(this, msg => sentMessage = msg.Text)));
+
+        var textarea = cut.Find("textarea.text-input");
+
+        await cut.InvokeAsync(() => textarea.Input("@"));
+        await cut.InvokeAsync(() => textarea.KeyDown("Enter"));
+
+        // Act - send
+        await cut.InvokeAsync(() => textarea.KeyDown("Enter"));
+
+        // Assert — two headers: the builder's own, then the content's first line
+        Assert.Equal(2, sentMessage!.Split("### ").Length - 1);
+        Assert.Contains("### C:/TestProject/TestFile.cs", sentMessage);
+    }
+
+    [Fact]
+    public async Task OnSendClick_ContentWithCrlfHeader_IsNotRepeated()
+    {
+        // The formatter emits `Environment.NewLine`, which is CRLF on Windows: the first-line
+        // comparison must trim the `\r`, or every CRLF answer would get a second header.
+        string? sentMessage = null;
+
+        var rawJson = "[{\"path\":\"test.cs\",\"error\":\"File doesn't exist.\"}]";
+        var formattedContent = "### C:/TestProject/TestFile.cs\r\nFile doesn't exist.\r\n";
+
+        _mockVsBridge.Setup(x => x.ExecuteToolAsync(
+                BuiltInToolEnum.ReadFiles,
+                It.IsAny<string>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new VsToolResult { Result = rawJson });
+
+        _mockContentFilter.Setup(x => x.Filter(rawJson, BuiltInToolEnum.ReadFiles))
+            .Returns(formattedContent);
+
+        var cut = Render<AiChatInput>(parameters => parameters
+            .Add(p => p.SendMessage, EventCallback.Factory.Create<OutgoingMessage>(this, msg => sentMessage = msg.Text)));
+
+        var textarea = cut.Find("textarea.text-input");
+
+        await cut.InvokeAsync(() => textarea.Input("@"));
+        await cut.InvokeAsync(() => textarea.KeyDown("Enter"));
+
+        // Act - send
+        await cut.InvokeAsync(() => textarea.KeyDown("Enter"));
+
+        // Assert
+        Assert.Equal(1, sentMessage!.Split("### ").Length - 1);
     }
 
     #endregion

@@ -240,7 +240,11 @@ public class ToolExecutor
                 {
                     Path = rp.Path,
                     Lines = fileLines,
-                    StartLine = skipCount > 0 ? skipCount + 1 : null
+                    // A SLICE starts here — including a `lineCount` read from the top of the file, whose
+                    // start is line 1. `null` means "the whole file", and that is the only thing the
+                    // formatter may print unnumbered. The rule lives in ToolCore so it is testable:
+                    // this project has no test harness.
+                    StartLine = ReadFilesPayload.SliceStartLine(skipCount, lineCount)
                 };
 
                 // Если файл был обрезан — сохраняем общее количество строк
@@ -545,7 +549,10 @@ public class ToolExecutor
                     {
                         var marker = i == lineIdx ? ">" : " ";
                         var num = (i + 1).ToString().PadLeft(4);
-                        sb.AppendLine($"{marker} {num} | {TruncateLine(lines[i], maxLength: 200)}");
+                        // The SEPARATOR is the one `read_files` prints (`N:line`), so a numbered line
+                        // reads the same in both tools. The padding and the `>` marker stay: they are
+                        // grep's own, and the marker is what names the matching line.
+                        sb.AppendLine($"{marker} {num}:{TruncateLine(lines[i], maxLength: 200)}");
                     }
 
                     sb.AppendLine("---");

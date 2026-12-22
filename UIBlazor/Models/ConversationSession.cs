@@ -535,15 +535,15 @@ public class ConversationSession : BaseOptions
                     if (contentFilter is not null)
                     {
                         // Filter() always formats structured FileContent JSON into
-                        // human-readable text with line numbers, even when filtering is disabled.
+                        // the text the model reads, even when filtering is disabled.
                         var filtered = contentFilter.Filter(toolContent, toolCall.Function.Name);
                         if (!string.IsNullOrEmpty(filtered))
                             toolContent = filtered;
                     }
                     else
                     {
-                        // No filter available — format structured content with line numbers
-                        toolContent = FileContentFormatter.FormatContent(toolContent);
+                        // No filter available — format structured content for the model
+                        toolContent = FileContentFormatter.FormatContent(toolContent, toolCall.Function.Name);
                     }
                     messages.Add(new WireMessage
                     {

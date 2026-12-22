@@ -113,17 +113,16 @@ public class ContentFilterTests
     public void Filter_Disabled_FormatsStructuredJson_ForLLM()
     {
         // When filter is disabled, structured FileContent JSON should still be
-        // formatted into human-readable text with line numbers for the LLM.
+        // formatted into the text the model reads.
         var json = """[{"path":"test.cs","lines":["var x = 1;","var y = 2;"]}]""";
         var filter = CreateFilter(new ContentFilterSettings { IsEnabled = false });
 
         // Act
         var result = filter.Filter(json, "read_files");
 
-        // Assert — formatted with line numbers, not raw JSON
-        Assert.Contains("### test.cs", result);
-        Assert.Contains("   1 | var x = 1;", result);
-        Assert.Contains("   2 | var y = 2;", result);
+        // Assert — formatted as the file itself, not raw JSON: one file read in full is UNNUMBERED
+        // and unnamed, so the whole answer is exactly the two lines.
+        Assert.Equal("var x = 1;" + Environment.NewLine + "var y = 2;" + Environment.NewLine, result);
         Assert.DoesNotContain("[{\"path\":", result);
     }
 
@@ -315,7 +314,7 @@ public class ContentFilterTests
         // Act
         var result = filter.Filter(json, "read_files");
 
-        // Assert — no crash, shows empty code block
+        // Assert — no crash; the header NAMES the file, which is all an empty file has to show
         Assert.Contains("### empty.cs", result);
     }
 
@@ -548,10 +547,66 @@ public class ContentFilterTests
         Assert.DoesNotContain("// this is a comment", result);
         Assert.Contains("using System;", result);
         Assert.Contains("var x = 1;", result);
-        // Output is formatted with line numbers (sequential after comment removal)
+    }
+
+    [Fact]
+    public void Filter_StructuredFileContent_SliceIsNumberedOverTheSurvivors()
+    {
+        // The numbers are ORDINALS in what the model received: the comment line is gone from the
+        // list, so the survivors close up — `10:` and `11:`, NOT `10:` and `12:`. They are not
+        // coordinates in the file (see docs/dev/edit-matching.md).
+        var json = """[{"path":"Program.cs","lines":["using System;","// this is a comment","var x = 1;"],"startLine":10}]""";
+
+        var filter = CreateFilter(new ContentFilterSettings
+        {
+            IsEnabled = true,
+            StripComments = true,
+            StripBlankLines = false,
+            TrimWhitespace = false
+        });
+
+        var result = filter.Filter(json, "read_files");
+
+        Assert.Contains("10:using System;", result);
+        Assert.Contains("11:var x = 1;", result);
+        Assert.DoesNotContain("12:", result);
+    }
+
+    [Fact]
+    public void Filter_ReadOpenFile_NamesTheFile_EvenWhenReadInFull()
+    {
+        // `read_open_file` takes NO arguments, so the model never supplied the path: the answer must
+        // name the file. The PROPAGATION of `toolName` is pinned by the `read_files` tests instead —
+        // there a dropped argument would print a header that must not be there, while here the
+        // header is expected either way.
+        var json = """[{"path":"Program.cs","lines":["using System;"]}]""";
+
+        var filter = CreateFilter(new ContentFilterSettings { IsEnabled = false });
+
+        var result = filter.Filter(json, "read_open_file");
+
         Assert.Contains("### Program.cs", result);
-        Assert.Contains("   1 | using System;", result);
-        Assert.Contains("   2 | var x = 1;", result);
+        Assert.Contains("using System;", result);
+    }
+
+    [Fact]
+    public void Filter_ReadFiles_WholeFile_IsUnnamedAndUnnumbered()
+    {
+        // The mirror image, through the ENABLED branch (a different code path from the disabled one):
+        // `read_files` carries the path in its arguments, so a whole-file answer is the file itself.
+        var json = """[{"path":"Program.cs","lines":["using System;","var x = 1;"]}]""";
+
+        var filter = CreateFilter(new ContentFilterSettings
+        {
+            IsEnabled = true,
+            StripComments = true,
+            StripBlankLines = false,
+            TrimWhitespace = false
+        });
+
+        var result = filter.Filter(json, "read_files");
+
+        Assert.Equal("using System;" + Environment.NewLine + "var x = 1;" + Environment.NewLine, result);
     }
 
     [Fact]
@@ -595,8 +650,9 @@ public class ContentFilterTests
         Assert.Contains("### File2.py", result);
         Assert.DoesNotContain("// comment", result);
         Assert.DoesNotContain("# comment", result);
-        Assert.Contains("code1", result);
-        Assert.Contains("code2", result);
+        // Several entries are numbered `N:line`, so the number is part of the SHAPE, not decoration.
+        Assert.Contains("1:code1", result);
+        Assert.Contains("1:code2", result);
     }
 
     [Fact]

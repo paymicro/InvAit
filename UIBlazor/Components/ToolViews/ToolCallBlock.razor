@@ -147,8 +147,9 @@
                            Tool results are typically plain text (file contents, command output, JSON),
                            not markdown. Rendering as markdown would misformat raw text.
                            FileContentFormatter deserializes structured FileContent JSON (from read_files)
-                           and adds line numbers. Non-file tools fall back to raw text. *@
-                        <pre class="rz-p-2">@(FileContentFormatter.FormatContent(ToolCall.Result.Content))</pre>
+                           into the text the model reads; the tool name decides whether the file has to
+                           be named (read_open_file takes no arguments). Non-file tools fall back to raw text. *@
+                        <pre class="rz-p-2">@(FileContentFormatter.FormatContent(ToolCall.Result.Content, ToolCall.Function.Name))</pre>
                     </ChildContent>
                 </Details>
             }
