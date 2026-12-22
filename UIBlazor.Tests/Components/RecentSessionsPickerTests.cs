@@ -206,7 +206,7 @@ public class RecentSessionsPickerTests : BunitContext
         Render<RecentSessionsPicker>();
 
         // Assert
-        _mockChatService.Verify(x => x.GetRecentSessionsAsync(5), Times.Once);
+        _mockChatService.Verify(x => x.GetRecentSessionsAsync(15), Times.Once);
     }
 
     [Fact]
@@ -216,7 +216,7 @@ public class RecentSessionsPickerTests : BunitContext
         Render<RecentSessionsPicker>();
 
         // Assert
-        _mockChatService.Verify(x => x.GetRecentSessionsAsync(5), Times.Once);
+        _mockChatService.Verify(x => x.GetRecentSessionsAsync(15), Times.Once);
     }
 
     #endregion

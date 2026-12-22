@@ -54,7 +54,7 @@ else
 
     protected override async Task OnInitializedAsync()
     {
-        _sessions = await ChatService.GetRecentSessionsAsync(5);
+        _sessions = await ChatService.GetRecentSessionsAsync(15);
     }
 
     private async Task LoadSession(string id)
@@ -76,7 +76,7 @@ else
         if (result == true)
         {
             await ChatService.DeleteSessionAsync(id);
-            _sessions = await ChatService.GetRecentSessionsAsync(5);
+            _sessions = await ChatService.GetRecentSessionsAsync(15);
             await InvokeAsync(StateHasChanged);
         }
     }

@@ -16,8 +16,7 @@ public class ChatService(
     ILogger<IChatService> logger,
     IToolManager toolManager,
     IContentFilter contentFilter,
-    ICommonSettingsProvider commonSettingsProvider,
-    IToolCallHandler toolCallHandler
+    ICommonSettingsProvider commonSettingsProvider
     ) : IChatService
 {
     /// <summary>Tool results longer than this are stubbed out of history during compression

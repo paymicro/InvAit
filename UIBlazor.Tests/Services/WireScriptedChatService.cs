@@ -198,8 +198,7 @@ internal sealed class WireScriptedChatService : IDisposable
             NullLogger<IChatService>.Instance,
             toolManager.Object,
             Mock.Of<IContentFilter>(),
-            settings.Object,
-            Mock.Of<IToolCallHandler>())
+            settings.Object)
         {
             ChatGateway = chatGateway,
             CompressionGateway = compressionGateway,

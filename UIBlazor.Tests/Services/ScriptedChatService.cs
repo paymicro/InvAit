@@ -141,8 +141,7 @@ internal sealed class ScriptedChatService : IDisposable
             NullLogger<IChatService>.Instance,
             toolManager.Object,
             contentFilter ?? Mock.Of<IContentFilter>(),
-            commonSettings,
-            Mock.Of<IToolCallHandler>())
+            commonSettings)
         {
             // Autosave would fire a storage write per mutation; irrelevant to these tests.
             AutosaveDelay = TimeSpan.FromSeconds(30)
