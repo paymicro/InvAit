@@ -712,7 +712,7 @@
     <value>Повтор</value>
   </data>
   <data name="RetryNoteFormat" xml:space="preserve">
-    <value>{0}/{1} через {2} с</value>
+    <value>{0}/{1} через {2}</value>
   </data>
   <data name="RetryNoteDismiss" xml:space="preserve">
     <value>Убрать сообщение о повторе</value>
@@ -770,5 +770,35 @@
   </data>
   <data name="ImagesTotalTooLarge" xml:space="preserve">
     <value>Суммарный размер приложенных изображений слишком большой (максимум {0} МБ на сообщение)</value>
+  </data>
+  <data name="UsageCachedTokens" xml:space="preserve">
+    <value>Токены из кэша (сессия)</value>
+  </data>
+  <data name="UsageCachedTokensMessage" xml:space="preserve">
+    <value>Токены из кэша этого сообщения</value>
+  </data>
+  <data name="UsageLimitCompletionToken" xml:space="preserve">
+    <value>Токены ответа</value>
+  </data>
+  <data name="UsageLimitPromptToken" xml:space="preserve">
+    <value>Токены промпта</value>
+  </data>
+  <data name="UsageLimitRequest" xml:space="preserve">
+    <value>Запросы</value>
+  </data>
+  <data name="UsageLimitRateLimit" xml:space="preserve">
+    <value>Лимит запросов</value>
+  </data>
+  <data name="UsageLimitNotAllowed" xml:space="preserve">
+    <value>запрещено</value>
+  </data>
+  <data name="UsageLimitTooltipFormat" xml:space="preserve">
+    <value>{0}: {1:N0} / {2:N0} ({3}%)</value>
+  </data>
+  <data name="UsageLimitNotAllowedFormat" xml:space="preserve">
+    <value>{0} — {1}</value>
+  </data>
+  <data name="ToolCallsTooltipFormat" xml:space="preserve">
+    <value>{0}: {1:N0}</value>
   </data>
 </root>

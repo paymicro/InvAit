@@ -704,7 +704,9 @@ public sealed class AfSubAgentOrchestrator(
 
         try
         {
-            var delay = retryHandler.GetRetryDelay(attempt);
+            // The status decides the schedule: a 429 waits minutes (RetryHandler), every other
+            // failure keeps the short table. An empty answer has no status at all.
+            var delay = retryHandler.GetRetryDelay(attempt, (failure as LlmApiException)?.StatusCode);
             await retryHandler.WaitForRetryAsync(delay, i =>
             {
                 run.SubAgent.RetryCountdown = i;

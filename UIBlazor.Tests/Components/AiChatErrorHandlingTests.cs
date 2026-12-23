@@ -43,7 +43,7 @@ public class AiChatErrorHandlingTests : AiChatTestsBase
         // The retried attempt did not vanish silently: a technical note records it in place of
         // the removed turn. It is a trace, never context — BuildWire must not send it.
         var note = Assert.Single(messages, m => m.IsTechnical);
-        Assert.Contains(string.Format(SharedResource.RetryNoteFormat, 1, 2, 2), note.Content);
+        Assert.Contains(string.Format(SharedResource.RetryNoteFormat, 1, 2, ClockText.Format(2_000)), note.Content);
         Assert.Contains("boom", note.Content);
         var wireContents = Session.BuildWire("sys").Messages.Select(m => m.Content ?? string.Empty).ToList();
         Assert.DoesNotContain(note.Content, wireContents);
@@ -211,11 +211,39 @@ public class AiChatErrorHandlingTests : AiChatTestsBase
 
         // The retried turn left a note where it was dropped — after the completed turn 1.
         var note = Assert.Single(messages, m => m.IsTechnical);
-        Assert.Contains(string.Format(SharedResource.RetryNoteFormat, 1, 2, 2), note.Content);
+        Assert.Contains(string.Format(SharedResource.RetryNoteFormat, 1, 2, ClockText.Format(2_000)), note.Content);
         Assert.Equal(2, messages.IndexOf(note));
 
         Assert.Contains("Error:", messages[3].Content);
         Assert.Contains("boom", messages[3].Content);
         Assert.All(messages, m => Assert.False(m.IsStreaming));
+    }
+
+    /// <summary>
+    /// A 429 is a RATE LIMIT: the retry waits a full minute instead of the 2 s the short table
+    /// would give, and the note in the transcript says so (m:ss, the same clock the tool timeout
+    /// badge uses). The status has to travel from the exception into the delay decision - before
+    /// the handler received it, a rate-limited endpoint was hit three times inside the very
+    /// window that was refusing.
+    /// </summary>
+    [Fact]
+    public async Task RateLimited429_WaitsOneMinute_AndTheNoteSaysSo()
+    {
+        CommonOptions.MaxRetries = 2;
+        MockChatService.Setup(x => x.SaveSessionAsync()).Returns(Task.CompletedTask);
+        SetupTurnScripts((_, ct) => ThrowLlmAsync(
+            LlmApiException.ForHttpStatus(429, "HttpCode: 429 | slow down"), ct));
+        SetupProcessStreamConsume();
+
+        var cut = Render<AiChat>();
+
+        await cut.InvokeAsync(async () => await cut.Instance.SendMessageAsync("hi"));
+
+        var messages = Session.GetMessagesSnapshot();
+        var note = Assert.Single(messages, m => m.IsTechnical);
+
+        // 1:00, not 0:02: the minute schedule is what the user is being asked to wait through.
+        Assert.Contains(string.Format(SharedResource.RetryNoteFormat, 1, 2, "1:00"), note.Content);
+        Assert.Contains("429", note.Content);
     }
 }

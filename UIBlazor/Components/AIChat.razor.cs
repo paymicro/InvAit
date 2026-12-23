@@ -811,7 +811,9 @@ public partial class AiChat : RadzenComponent
             return false;
         }
 
-        var delay = RetryHandler.GetRetryDelay(retryCount);
+        // A 429 is a rate limit, not a hiccup: the status switches the schedule to a
+        // minute-per-attempt backoff (RetryHandler). Everything else keeps the 2/5/10/20 s table.
+        var delay = RetryHandler.GetRetryDelay(retryCount, (ex as LlmApiException)?.StatusCode);
 
         message.MaxRetryAttempts = maxRetries;
         message.RetryAttempt = retryCount;
@@ -847,7 +849,7 @@ public partial class AiChat : RadzenComponent
         // rendered TITLE of the note (SharedResource.RetryNoteTitle), so the title exists once in
         // the UI and the persisted content stays comparable across attempts.
         AppendNote(session, TechnicalNoteKind.Retry,
-            $"{string.Format(SharedResource.RetryNoteFormat, retryCount, maxRetries, delay)} — {DescribeError(ex)}",
+            $"{string.Format(SharedResource.RetryNoteFormat, retryCount, maxRetries, ClockText.Format(delay * 1000.0, roundUp: true))} — {DescribeError(ex)}",
             anchor: null);
 
         return true;
@@ -904,7 +906,7 @@ public partial class AiChat : RadzenComponent
         // Trace of the failed attempt: without it a run that stalled through its backoff would
         // explain nothing (the note is never context - see IsTechnical).
         AppendNote(session, TechnicalNoteKind.Retry,
-            $"{string.Format(SharedResource.RetryNoteFormat, retryCount, maxRetries, delay)} — " +
+            $"{string.Format(SharedResource.RetryNoteFormat, retryCount, maxRetries, ClockText.Format(delay * 1000.0, roundUp: true))} — " +
             SharedResource.RetryNoteEmptyResponse,
             anchor: null);
 

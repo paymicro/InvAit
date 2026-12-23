@@ -35,6 +35,19 @@ public sealed class CompletionsResult
     public int ReasoningTokens { get; set; }
 
     /// <summary>
+    /// Prompt-cache hit reported by THIS turn's response
+    /// (<c>prompt_tokens_details.cached_tokens</c> against the prompt it was measured on), or null
+    /// when the response reported no <c>cached_tokens</c>.
+    /// <para>
+    /// A per-turn STAGING value, not the session total: the mapper commits it into
+    /// <c>ConversationSession.PromptCache</c> at the END of the turn, so a response that reports
+    /// usage in several chunks (last one wins) is billed once, and a stream abandoned mid-way is
+    /// billed not at all.
+    /// </para>
+    /// </summary>
+    public PromptCacheHit? PromptCache { get; set; }
+
+    /// <summary>
     /// Видимые токены ответа (без размышлений) — столько сообщение занимает в контексте.
     /// </summary>
     public int VisibleCompletionTokens => Math.Max(0, CompletionTokens - ReasoningTokens);
@@ -64,5 +77,6 @@ public sealed class CompletionsResult
         Usage = null;
         CompletionTokens = 0;
         ReasoningTokens = 0;
+        PromptCache = null;
     }
 }

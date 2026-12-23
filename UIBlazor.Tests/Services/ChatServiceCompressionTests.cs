@@ -454,8 +454,65 @@ public class ChatServiceCompressionTests
     };
 
     /// <summary>
-    /// before the summary is produced (simulates a user interject during the LLM call).
+    /// The compression request streams into the SAME session (there is nowhere else to put
+    /// TotalTokens), and the provider quota is a per-response fact: without the save/restore the
+    /// summarizer's turn would wipe the chat's quota indicators after every compression, because
+    /// the summarizer reports no limits.
+    /// <para>
+    /// The fake gateway CLEARS the quota while streaming, exactly like
+    /// <c>AfDeltaMapper.FinalizeLimits</c> does for a response that reports nothing — otherwise the
+    /// test would pass without the fix. The cache accumulator is NOT part of this test: nothing
+    /// clears it, so the rollback it needs is the opposite one (see
+    /// <see cref="Compress_DoesNotAddTheSummarizerToTheCacheTotal"/>).
+    /// </para>
     /// </summary>
+    [Fact]
+    public async Task Compress_DoesNotClearProviderQuota()
+    {
+        // Arrange
+        var gateway = new FakeCompressionGateway("## Goal\n- summary", session =>
+        {
+            session.UsageLimits = null;
+        });
+        using var service = CreateService(gateway);
+        Fill(service.Session, 8);
+        service.Session.UsageLimits = new ProviderUsageLimits
+        {
+            Limits = [new UsageLimit { Type = "request", Limit = 200, Used = 15 }]
+        };
+
+        // Act
+        await ConsumeAsync(service.CompressSessionAsync(new CompletionsResult(), TestContext.Current.CancellationToken));
+
+        // Assert
+        Assert.NotNull(service.Session.UsageLimits);
+        Assert.Equal(15, service.Session.UsageLimits!.Limits.Single().Used);
+    }
+
+    /// <summary>
+    /// The cache hit is an ACCUMULATOR, so the summarizer's turn would ADD its own prompt to the
+    /// chat's total. The save/restore rolls that increment back: the summarizer's prompt is a
+    /// service request, not the one the user is asking about.
+    /// </summary>
+    [Fact]
+    public async Task Compress_DoesNotAddTheSummarizerToTheCacheTotal()
+    {
+        // Arrange: the gateway ACCUMULATES, exactly like AfDeltaMapper.FinalizePromptCache does
+        // for a summarizer that reports cached_tokens.
+        var gateway = new FakeCompressionGateway("## Goal\n- summary", session =>
+            session.PromptCache = (session.PromptCache ?? new PromptCacheHit(0, 0)).Accumulate(5_000, 5_000));
+        using var service = CreateService(gateway);
+        Fill(service.Session, 8);
+        service.Session.PromptCache = new PromptCacheHit(800, 1_000);
+
+        // Act
+        await ConsumeAsync(service.CompressSessionAsync(new CompletionsResult(), TestContext.Current.CancellationToken));
+
+        // Assert
+        Assert.Equal(800, service.Session.PromptCache!.CachedTokens);
+        Assert.Equal(1_000, service.Session.PromptCache.PromptTokens);
+    }
+
     private sealed class FakeCompressionGateway(string summary, Action<ConversationSession>? whileStreaming = null) : ICompletionsGateway
     {
         public int Calls { get; private set; }

@@ -110,15 +110,28 @@ session full of screenshots never tripped the compression gate at all.
 
 ## Token accounting
 
-Two different numbers, deliberately:
+Three different numbers, deliberately:
 
 | Number | Meaning | Written by |
 |--------|---------|------------|
 | `session.TotalTokens` | **Context position** — what the next request will cost | `AfUsageHelpers.CaptureUsage` (provider usage), `EstimateTokens` (heuristic while streaming), `EstimateContextTokens` (after compression) |
 | `message.Timings.Tokens` | **Generation size** — the badge, reasoning included | `ChatService.CalcTimings` |
+| `message.Timings.CachePercent` | **Cache share of THIS message's prompt** (0..100, `null` = not reported) — the badge, per message and PERSISTED | `ChatService.CalcTimings` from `CompletionsResult.PromptCache` |
 
 Reasoning tokens are excluded from `TotalTokens` (they are not resent) and included in the badge
 (the user asked how much was generated).
+
+The header strip reads three more numbers that are NOT part of this accounting and are not
+persisted: `session.UsageLimits` (provider quota of the last response), `session.PromptCache` (the
+cache hit ACCUMULATED over the session — a `long` running total, a response without
+`cached_tokens` adds nothing) and `session.CountToolCalls()` (the history,
+counted under the message lock without copying the list — the header re-renders on every streamed
+delta). See [llm-transport.md](llm-transport.md#what-the-provider-reports-about-consumption).
+
+The per-MESSAGE cache share (`message.Timings.CachePercent`) is the opposite case: it IS persisted,
+so after a reload the badges are still on the messages while the header gauge is gone. That
+asymmetry is deliberate — a badge describes one request that happened, the gauge describes work of
+the current run.
 
 `UsageInfo.TotalTokens` from the provider is the whole context, so `CaptureUsage` **assigns**
 `session.TotalTokens` rather than accumulating. Any code that adds to it would double-count.

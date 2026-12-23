@@ -32,6 +32,19 @@ internal sealed class AfDeltaMapper(ConversationSession targetSession, Completio
     private readonly Dictionary<string, int> _lastArgsLength = [];
 
     /// <summary>
+    /// The quota THIS response reported (the headers of the first update plus the <c>limits[]</c>
+    /// array of the final chunk). Null means the response said nothing about the quota, and then
+    /// the indicators are REMOVED at the end of the turn.
+    /// <para>
+    /// Per-response, unlike the prompt-cache accumulator: a provider that stops sending limits
+    /// must not leave the previous response's numbers on screen forever. The merge stays WITHIN
+    /// the turn — a chunk that carries no limits must not blank what the same response reported a
+    /// moment ago.
+    /// </para>
+    /// </summary>
+    private ProviderUsageLimits? _turnLimits;
+
+    /// <summary>
     /// The run pump: creates the mapper rebased from the pre-run session token base, clears
     /// the per-run tool-call accumulator and yields every update mapped into a delta.
     /// No turn-boundary marker is emitted: one gateway call is ONE turn, the caller owns the
@@ -53,6 +66,12 @@ internal sealed class AfDeltaMapper(ConversationSession targetSession, Completio
         // estimate with the provider-reported number.
         capture.ResetPerTurnCounters();
 
+        // PromptCache НЕ сбрасывается и не пишется здесь: это НАКОПИТЕЛЬ по сессии, а не снимок
+        // ответа, и его приращение коммитится в конце хода (FinalizePromptCache) — как и квота.
+        // Сброса на старте хода нет, поэтому индикатор не мигает на всё время генерации.
+        // Лимиты (UsageLimits) — наоборот, per-response: ответ, не сказавший о квоте ничего,
+        // убирает индикаторы, а не оставляет чужие числа.
+
         await foreach (var raw in updates.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             var delta = mapper.Map(raw);
@@ -64,6 +83,8 @@ internal sealed class AfDeltaMapper(ConversationSession targetSession, Completio
         }
 
         mapper.FinalizeStream();
+        mapper.FinalizeLimits();
+        mapper.FinalizePromptCache();
     }
 
     /// <summary>
@@ -99,6 +120,13 @@ internal sealed class AfDeltaMapper(ConversationSession targetSession, Completio
                 capture.CompletionTokens = 0;
                 capture.ReasoningTokens = 0;
                 capture.Usage = null;
+                // capture.PromptCache НЕ сбрасывается: у него другая гранулярность. Usage —
+                // свойство СООБЩЕНИЯ (его читает бейдж этого сообщения), а PromptCache —
+                // staging-слот ХОДА: его читает только FinalizePromptCache в конце хода.
+                // Сброс здесь терял бы отчёт предыдущего сообщения того же хода (релей,
+                // приславший после usage-чанка ещё один чанк с другим id), а для «последний
+                // отчёт побеждает» он и не нужен: CaptureUsage сам пишет null, когда отчёт
+                // пришёл без cached_tokens.
                 // The token estimate re-bases from the CURRENT session total (the previous
                 // message's visible tokens included — that is its correct context position);
                 // the final usage chunk, when it comes, overwrites capture.Usage anyway.
@@ -122,6 +150,18 @@ internal sealed class AfDeltaMapper(ConversationSession targetSession, Completio
         if (!string.IsNullOrEmpty(update.ModelId))
         {
             capture.Model ??= update.ModelId;
+        }
+
+        // Квота провайдера едет в AdditionalProperties (типизированного слота у MEAI нет).
+        // Мерж ВНУТРИ ответа: чанковые limits перекрывают заголовки, а чанк без лимитов
+        // оставляет то, что этот же ответ уже сообщил. В сессию значение попадает ТОЛЬКО в
+        // конце хода (FinalizeLimits): запись по чанкам оставила бы в сессии ЧАСТИЧНОЕ
+        // значение, если поток оборвётся между заголовками и финальным чанком.
+        if (update.AdditionalProperties is { } additional
+            && additional.TryGetValue(ProviderUsageLimits.AdditionalPropertiesKey, out var rawLimits)
+            && rawLimits is ProviderUsageLimits limits)
+        {
+            _turnLimits = ProviderUsageLimits.Merge(_turnLimits, limits);
         }
 
         // wire value ("stop"/"tool_calls")
@@ -208,6 +248,51 @@ internal sealed class AfDeltaMapper(ConversationSession targetSession, Completio
         {
             capture.FinishReason = "tool_calls";
         }
+    }
+
+    /// <summary>
+    /// Publishes the quota of THIS response into the session, or removes it when the response
+    /// reported none: a provider that stopped sending <c>limits[]</c> / <c>x-ratelimit-*</c> must
+    /// not leave the previous response's numbers on screen forever.
+    /// <para>
+    /// Committed at the END of the turn, not per chunk: a chunk-by-chunk write would leave a
+    /// PARTIAL value in the session when the stream is abandoned between the headers and the
+    /// final chunk (the headers arrive first, the <c>limits[]</c> array last). A turn that never
+    /// finishes — cancelled, failed — therefore keeps whatever the previous response published.
+    /// The prompt-cache accumulator follows the same "commit on the final usage chunk" rule, and
+    /// for the same reason: a partial turn must not be billed to the total.
+    /// </para>
+    /// </summary>
+    private void FinalizeLimits()
+    {
+        targetSession.UsageLimits = _turnLimits;
+    }
+
+    /// <summary>
+    /// Adds THIS turn's cache hit to the session total. The session value is an ACCUMULATOR
+    /// (<see cref="PromptCacheHit"/>), so this is the only place a response is billed to it.
+    /// <para>
+    /// Committed at the END of the turn for the same reason the quota is: a response that reports
+    /// usage in several chunks must be counted ONCE (the last report wins — the staging value on
+    /// <c>capture</c> is overwritten, not summed), and a stream abandoned mid-way must not be
+    /// billed at all.
+    /// </para>
+    /// <para>
+    /// A turn that reported no <c>cached_tokens</c> adds NOTHING — neither numerator nor
+    /// denominator. That is what keeps the share honest: the percentage is "of the prompts that
+    /// reported cache info", so a provider that stopped reporting cannot drag it down with
+    /// prompts it never measured.
+    /// </para>
+    /// </summary>
+    private void FinalizePromptCache()
+    {
+        if (capture.PromptCache is not { } hit)
+            return;
+
+        // Накопитель создаётся первым попаданием: null до него означает «провайдер ещё ничего
+        // не сообщал», и индикатора нет вовсе.
+        targetSession.PromptCache = (targetSession.PromptCache ?? new PromptCacheHit(0, 0))
+            .Accumulate(hit.CachedTokens, hit.PromptTokens);
     }
 
     private static bool HasPayload(ChatDelta delta)

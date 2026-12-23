@@ -594,6 +594,456 @@ public class AfToolCallStreamingTests
         Assert.Equal("call_1", capture.AccumulatedToolCalls![0].Id);
     }
 
+    // ------------------------------------------------------------------
+    // (z) provider quota and prompt-cache hit through the mapper
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// The quota rides <c>AdditionalProperties</c> (MEAI has no typed slot for it) and is merged
+    /// last-non-empty-wins: a chunk that carries <c>limits</c> replaces the previous list, a
+    /// chunk that carries nothing keeps it.
+    /// </summary>
+    [Fact]
+    public async Task PumpAsync_ProviderLimits_AreMergedLastNonEmptyWins()
+    {
+        var session = new ConversationSession { Id = "s" };
+        var capture = new CompletionsResult();
+
+        var updates = new[]
+        {
+            // Headers arrive first (they ride the first update of the response).
+            WithLimits(new ProviderUsageLimits { RateLimitLimit = 200, RateLimitRemaining = 185 }),
+            // The final chunk carries the structured limits: they replace the header channel.
+            WithLimits(new ProviderUsageLimits
+            {
+                Limits = [new UsageLimit { Type = "request", Limit = 200, Used = 15 }]
+            }),
+            // A later chunk without limits must NOT blank what we know.
+            WithLimits(null)
+        };
+
+        await foreach (var _ in AfDeltaMapper.PumpAsync(
+            ToAsyncEnumerable(updates), session, capture, TestContext.Current.CancellationToken))
+        {
+        }
+
+        Assert.NotNull(session.UsageLimits);
+        Assert.Equal(15, session.UsageLimits!.Limits.Single().Used);
+        Assert.Equal(200, session.UsageLimits.RateLimitLimit);
+    }
+
+    /// <summary>
+    /// The cache hit is an ACCUMULATOR over the session, so a turn that reports no usage at all
+    /// leaves it untouched — there is nothing to clear and nothing to add.
+    /// <para>
+    /// The provider QUOTA follows the opposite rule: a turn that reports none REMOVES it, so a
+    /// provider that stopped sending limits cannot leave the previous response's numbers on
+    /// screen forever.
+    /// </para>
+    /// </summary>
+    [Fact]
+    public async Task PumpAsync_TurnWithoutUsage_KeepsCachedTokens_AndDropsLimits()
+    {
+        var session = new ConversationSession
+        {
+            Id = "s",
+            PromptCache = new PromptCacheHit(100, 200),
+            UsageLimits = new ProviderUsageLimits { RateLimitLimit = 200, RateLimitRemaining = 185 }
+        };
+        var capture = new CompletionsResult();
+
+        await foreach (var _ in AfDeltaMapper.PumpAsync(
+            ToAsyncEnumerable([new ChatResponseUpdate(ChatRole.Assistant, (string?)null) { MessageId = "m1" }]),
+            session, capture, TestContext.Current.CancellationToken))
+        {
+        }
+
+        Assert.NotNull(session.PromptCache);
+        Assert.Equal(100, session.PromptCache!.CachedTokens);
+        Assert.Equal(200, session.PromptCache.PromptTokens);
+        Assert.Null(session.UsageLimits);
+    }
+
+    /// <summary>
+    /// A turn that reports a quota REPLACES the previous one: the indicators describe the last
+    /// response, not an accumulation of every response the session ever saw.
+    /// </summary>
+    [Fact]
+    public async Task PumpAsync_NewLimits_ReplaceThePreviousOnes()
+    {
+        var session = new ConversationSession
+        {
+            Id = "s",
+            UsageLimits = new ProviderUsageLimits
+            {
+                Limits = [new UsageLimit { Type = "request", Limit = 200, Used = 15 }]
+            }
+        };
+        var capture = new CompletionsResult();
+
+        await foreach (var _ in AfDeltaMapper.PumpAsync(
+            ToAsyncEnumerable([WithLimits(new ProviderUsageLimits { RateLimitLimit = 500, RateLimitRemaining = 400 })]),
+            session, capture, TestContext.Current.CancellationToken))
+        {
+        }
+
+        Assert.NotNull(session.UsageLimits);
+        Assert.Empty(session.UsageLimits!.Limits);
+        Assert.Equal(500, session.UsageLimits.RateLimitLimit);
+    }
+
+    /// <summary>
+    /// A usage report WITHOUT <c>cached_tokens</c> adds NOTHING to the accumulator: the response
+    /// never measured the cache, so its prompt must not dilute the share (neither numerator nor
+    /// denominator). The previous total stays on screen.
+    /// </summary>
+    [Fact]
+    public async Task PumpAsync_UsageWithoutCachedTokens_KeepsAccumulatedCache()
+    {
+        var session = new ConversationSession
+        {
+            Id = "s",
+            PromptCache = new PromptCacheHit(100, 200)
+        };
+        var capture = new CompletionsResult();
+
+        var updates = new[]
+        {
+            new ChatResponseUpdate(ChatRole.Assistant, (string?)null)
+            {
+                MessageId = "m1",
+                Contents = [new UsageContent(new UsageDetails
+                {
+                    InputTokenCount = 200,
+                    OutputTokenCount = 10,
+                    TotalTokenCount = 210
+                })]
+            }
+        };
+
+        await foreach (var _ in AfDeltaMapper.PumpAsync(
+            ToAsyncEnumerable(updates), session, capture, TestContext.Current.CancellationToken))
+        {
+        }
+
+        Assert.NotNull(session.PromptCache);
+        Assert.Equal(100, session.PromptCache!.CachedTokens);
+        Assert.Equal(200, session.PromptCache.PromptTokens);
+    }
+
+    /// <summary>
+    /// A usage report carrying ONLY <c>cached_tokens</c> (no prompt/total) must not touch the
+    /// context position: accepting it zeroed <c>TotalTokens</c> and dropped the context indicator
+    /// to 0%.
+    /// </summary>
+    [Fact]
+    public async Task PumpAsync_UsageWithOnlyCachedTokens_DoesNotZeroTotalTokens()
+    {
+        var session = new ConversationSession { Id = "s", TotalTokens = 500 };
+        var capture = new CompletionsResult();
+
+        var updates = new[]
+        {
+            new ChatResponseUpdate(ChatRole.Assistant, (string?)null)
+            {
+                MessageId = "m1",
+                Contents = [new UsageContent(new UsageDetails { CachedInputTokenCount = 100 })]
+            }
+        };
+
+        await foreach (var _ in AfDeltaMapper.PumpAsync(
+            ToAsyncEnumerable(updates), session, capture, TestContext.Current.CancellationToken))
+        {
+        }
+
+        Assert.Equal(500, session.TotalTokens);
+        Assert.Null(session.PromptCache);
+    }
+
+    /// <summary>
+    /// The cache hit is recorded from the standard <c>UsageDetails.CachedInputTokenCount</c> slot
+    /// and measured against the prompt it was reported on.
+    /// </summary>
+    [Fact]
+    public async Task PumpAsync_CachedTokens_RecordedAgainstPromptTokens()
+    {
+        var session = new ConversationSession { Id = "s" };
+        var capture = new CompletionsResult();
+
+        var updates = new[]
+        {
+            new ChatResponseUpdate(ChatRole.Assistant, (string?)null)
+            {
+                MessageId = "m1",
+                Contents = [new UsageContent(new UsageDetails
+                {
+                    InputTokenCount = 200,
+                    OutputTokenCount = 10,
+                    TotalTokenCount = 210,
+                    CachedInputTokenCount = 150
+                })]
+            }
+        };
+
+        await foreach (var _ in AfDeltaMapper.PumpAsync(
+            ToAsyncEnumerable(updates), session, capture, TestContext.Current.CancellationToken))
+        {
+        }
+
+        Assert.NotNull(session.PromptCache);
+        Assert.Equal(150, session.PromptCache!.CachedTokens);
+        Assert.Equal(200, session.PromptCache.PromptTokens);
+        Assert.Equal(75, session.PromptCache.Percent);
+    }
+
+    /// <summary>
+    /// The cache hit ACCUMULATES across turns: a second turn ADDS to the total instead of
+    /// replacing it, and the share is the sum of cached tokens over the sum of the prompts they
+    /// were measured on.
+    /// </summary>
+    [Fact]
+    public async Task PumpAsync_CachedTokens_AccumulateAcrossTurns()
+    {
+        var session = new ConversationSession { Id = "s" };
+
+        await PumpOneTurnAsync(session, promptTokens: 200, cachedTokens: 150);
+        await PumpOneTurnAsync(session, promptTokens: 400, cachedTokens: 100);
+
+        Assert.NotNull(session.PromptCache);
+        Assert.Equal(250, session.PromptCache!.CachedTokens);
+        Assert.Equal(600, session.PromptCache.PromptTokens);
+        Assert.Equal(41, session.PromptCache.Percent);
+    }
+
+    /// <summary>
+    /// A turn that reports usage WITHOUT <c>cached_tokens</c> sits BETWEEN two reporting turns:
+    /// it must neither clear the total nor add its own prompt to the denominator.
+    /// </summary>
+    [Fact]
+    public async Task PumpAsync_TurnWithoutCachedTokens_DoesNotDiluteTheShare()
+    {
+        var session = new ConversationSession { Id = "s" };
+
+        await PumpOneTurnAsync(session, promptTokens: 200, cachedTokens: 150);
+        await PumpOneTurnAsync(session, promptTokens: 10_000, cachedTokens: null);
+
+        Assert.NotNull(session.PromptCache);
+        Assert.Equal(150, session.PromptCache!.CachedTokens);
+        Assert.Equal(200, session.PromptCache.PromptTokens);
+        Assert.Equal(75, session.PromptCache.Percent);
+    }
+
+    /// <summary>
+    /// The total is a <see cref="long"/>: a long run at ~90k cached tokens per turn passes
+    /// <see cref="int.MaxValue"/> after ~24 000 turns, and a wrapped negative would draw an empty
+    /// gauge.
+    /// </summary>
+    [Fact]
+    public void PromptCacheHit_Accumulate_DoesNotOverflowInt()
+    {
+        // 30 000 turns at 90k cached tokens each: the total passes int.MaxValue (2.1e9) — with an
+        // int accumulator it would wrap to a negative and blank the gauge.
+        var hit = new PromptCacheHit(0, 0);
+        for (var i = 0; i < 30_000; i++)
+            hit = hit.Accumulate(90_000, 90_000);
+
+        Assert.Equal(2_700_000_000L, hit.CachedTokens);
+        Assert.True(hit.CachedTokens > int.MaxValue);
+        Assert.Equal(100, hit.Percent);
+    }
+
+    /// <summary>
+    /// Both sums SATURATE at <see cref="long.MaxValue"/> instead of wrapping: a wrapped total
+    /// would come back negative and blank the gauge.
+    /// </summary>
+    [Fact]
+    public void PromptCacheHit_Accumulate_SaturatesAtLongMax()
+    {
+        var hit = new PromptCacheHit(long.MaxValue - 10, long.MaxValue - 10)
+            .Accumulate(1_000, 1_000);
+
+        Assert.Equal(long.MaxValue, hit.CachedTokens);
+        Assert.Equal(long.MaxValue, hit.PromptTokens);
+        Assert.Equal(100, hit.Percent);
+    }
+
+    /// <summary>
+    /// A negative <c>cached_tokens</c> from a relay is noise: it must not shrink a total that only
+    /// ever grew.
+    /// </summary>
+    [Fact]
+    public void PromptCacheHit_Accumulate_IgnoresNegativeReport()
+    {
+        var hit = new PromptCacheHit(100, 200).Accumulate(-50, -10);
+
+        Assert.Equal(100, hit.CachedTokens);
+        Assert.Equal(200, hit.PromptTokens);
+    }
+
+    private static async Task PumpOneTurnAsync(ConversationSession session, int promptTokens, long? cachedTokens)
+    {
+        var details = new UsageDetails
+        {
+            InputTokenCount = promptTokens,
+            OutputTokenCount = 10,
+            TotalTokenCount = promptTokens + 10,
+            CachedInputTokenCount = cachedTokens
+        };
+
+        var updates = new[]
+        {
+            new ChatResponseUpdate(ChatRole.Assistant, (string?)null)
+            {
+                MessageId = "m1",
+                Contents = [new UsageContent(details)]
+            }
+        };
+
+        await foreach (var _ in AfDeltaMapper.PumpAsync(
+            ToAsyncEnumerable(updates), session, new CompletionsResult(), TestContext.Current.CancellationToken))
+        {
+        }
+    }
+
+    /// <summary>
+    /// A turn that reports usage in SEVERAL chunks is billed ONCE: the staging slot is overwritten,
+    /// not summed, so a provider that repeats the usage chunk cannot inflate the session total.
+    /// </summary>
+    [Fact]
+    public async Task PumpAsync_TwoUsageChunksInOneTurn_BillsTheTurnOnce()
+    {
+        var session = new ConversationSession { Id = "s" };
+        var capture = new CompletionsResult();
+
+        var updates = new[]
+        {
+            UsageUpdate(promptTokens: 200, cachedTokens: 150),
+            UsageUpdate(promptTokens: 200, cachedTokens: 150)
+        };
+
+        await foreach (var _ in AfDeltaMapper.PumpAsync(
+            ToAsyncEnumerable(updates), session, capture, TestContext.Current.CancellationToken))
+        {
+        }
+
+        Assert.NotNull(session.PromptCache);
+        Assert.Equal(150, session.PromptCache!.CachedTokens);
+        Assert.Equal(200, session.PromptCache.PromptTokens);
+    }
+
+    /// <summary>
+    /// A stream abandoned AFTER the usage chunk must not bill the turn: the commit lives at the end
+    /// of the turn, so a cancelled or failed stream leaves the accumulator untouched.
+    /// </summary>
+    [Fact]
+    public async Task PumpAsync_AbandonedAfterUsage_DoesNotBillTheCacheTotal()
+    {
+        var session = new ConversationSession { Id = "s", PromptCache = new PromptCacheHit(100, 200) };
+        var capture = new CompletionsResult();
+
+        var updates = new[]
+        {
+            UsageUpdate(promptTokens: 400, cachedTokens: 300),
+            new ChatResponseUpdate(ChatRole.Assistant, "never reached") { MessageId = "m1" }
+        };
+
+        // The consumer stops after the FIRST update: the enumerator is disposed before the loop
+        // drains, so the finalizers never run.
+        await foreach (var _ in AfDeltaMapper.PumpAsync(
+            ToAsyncEnumerable(updates), session, capture, TestContext.Current.CancellationToken))
+        {
+            break;
+        }
+
+        Assert.Equal(100, session.PromptCache!.CachedTokens);
+        Assert.Equal(200, session.PromptCache.PromptTokens);
+    }
+
+    /// <summary>
+    /// A negative <c>cached_tokens</c> from a relay is "not reported", NOT zero: zero is a legal
+    /// "the cache did not help" and adds its prompt to the denominator, while a negative value
+    /// would dilute the share without contributing to the numerator.
+    /// </summary>
+    [Fact]
+    public async Task PumpAsync_NegativeCachedTokens_AddsNothingToTheTotal()
+    {
+        var session = new ConversationSession { Id = "s", PromptCache = new PromptCacheHit(100, 200) };
+        var capture = new CompletionsResult();
+
+        await foreach (var _ in AfDeltaMapper.PumpAsync(
+            ToAsyncEnumerable([UsageUpdate(promptTokens: 400, cachedTokens: -5)]),
+            session, capture, TestContext.Current.CancellationToken))
+        {
+        }
+
+        Assert.Equal(100, session.PromptCache!.CachedTokens);
+        Assert.Equal(200, session.PromptCache.PromptTokens);
+    }
+
+    /// <summary>
+    /// A turn that reports usage in several chunks is billed ONCE, and the LAST report wins.
+    /// </summary>
+    private static ChatResponseUpdate UsageUpdate(int promptTokens, long cachedTokens)
+        => new(ChatRole.Assistant, (string?)null)
+        {
+            MessageId = "m1",
+            Contents = [new UsageContent(new UsageDetails
+            {
+                InputTokenCount = promptTokens,
+                OutputTokenCount = 10,
+                TotalTokenCount = promptTokens + 10,
+                CachedInputTokenCount = cachedTokens
+            })]
+        };
+
+    /// <summary>
+    /// The quota is committed at the END of the turn, not per chunk: a stream abandoned between
+    /// the headers and the final <c>limits[]</c> chunk must not leave a PARTIAL value in the
+    /// session (headers only, no list). The previous response's quota stays until a turn
+    /// finishes.
+    /// </summary>
+    [Fact]
+    public async Task PumpAsync_AbandonedMidStream_DoesNotPublishPartialLimits()
+    {
+        var previous = new ProviderUsageLimits { RateLimitLimit = 100, RateLimitRemaining = 90 };
+        var session = new ConversationSession { Id = "s", UsageLimits = previous };
+        var capture = new CompletionsResult();
+
+        // The first update carries the headers, the second one would carry limits[] — but the
+        // consumer stops after the first. Both carry text so that a delta is actually yielded
+        // (an update with no payload maps to null and the consumer never sees it).
+        var updates = new[]
+        {
+            WithLimits(new ProviderUsageLimits { RateLimitLimit = 200, RateLimitRemaining = 185 }, "first"),
+            WithLimits(new ProviderUsageLimits
+            {
+                Limits = [new UsageLimit { Type = "request", Limit = 200, Used = 15 }]
+            }, "second")
+        };
+
+        await foreach (var _ in AfDeltaMapper.PumpAsync(
+            ToAsyncEnumerable(updates), session, capture, TestContext.Current.CancellationToken))
+        {
+            break; // abandoned mid-stream
+        }
+
+        Assert.Same(previous, session.UsageLimits);
+    }
+
+    private static ChatResponseUpdate WithLimits(ProviderUsageLimits? limits, string? text = null)
+    {
+        var update = new ChatResponseUpdate(ChatRole.Assistant, text) { MessageId = "m1" };
+        if (limits is not null)
+        {
+            update.AdditionalProperties = new AdditionalPropertiesDictionary
+            {
+                [ProviderUsageLimits.AdditionalPropertiesKey] = limits
+            };
+        }
+
+        return update;
+    }
+
     private static async IAsyncEnumerable<ChatResponseUpdate> ToAsyncEnumerable(IEnumerable<ChatResponseUpdate> updates)
     {
         foreach (var update in updates)

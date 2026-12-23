@@ -284,8 +284,8 @@ public class AiChatTurnLoopTests : AiChatTestsBase
         // the resource that built the note would pass with a wrong attempt number or delay.
         var notes = messages.Where(m => m.IsTechnical).ToList();
         Assert.Equal(3, notes.Count);
-        Assert.Contains(string.Format(SharedResource.RetryNoteFormat, 1, 3, 2), notes[0].Content);
-        Assert.Contains(string.Format(SharedResource.RetryNoteFormat, 2, 3, 5), notes[1].Content);
+        Assert.Contains(string.Format(SharedResource.RetryNoteFormat, 1, 3, ClockText.Format(2_000)), notes[0].Content);
+        Assert.Contains(string.Format(SharedResource.RetryNoteFormat, 2, 3, ClockText.Format(5_000)), notes[1].Content);
         Assert.Contains(SharedResource.RetryNoteEmptyResponse, notes[0].Content);
         Assert.Contains(SharedResource.RetryNoteEmptyResponse, notes[1].Content);
 

@@ -126,4 +126,72 @@ public class MessageTimingsCalculatorTests
             MessageTimingsCalculator.MinimumGenerationWindowSeconds,
             MessageTimingsCalculator.GenerationWindowSeconds(700, 700), 0.001);
     }
+
+    /// <summary>
+    /// The cache share of THIS message is the share of the prompt the provider served from cache,
+    /// taken from the turn's staging slot.
+    /// </summary>
+    [Fact]
+    public void CachePercent_IsTheShareOfThisTurn()
+    {
+        var timings = new MessageTimings();
+        var capture = Capture(10);
+        capture.PromptCache = new PromptCacheHit(150, 200);
+
+        MessageTimingsCalculator.Apply(timings, capture, elapsedMs: 1000, firstTokenMs: 100);
+
+        Assert.Equal(75, timings.CachePercent);
+    }
+
+    /// <summary>
+    /// A provider that reports no <c>cached_tokens</c> leaves the badge EMPTY (null), not 0%: zero
+    /// would read as "the cache did not help", which is a different statement from "unknown".
+    /// </summary>
+    [Fact]
+    public void CachePercent_IsNull_WhenTheProviderReportedNoCache()
+    {
+        var timings = new MessageTimings();
+
+        MessageTimingsCalculator.Apply(timings, Capture(10), elapsedMs: 1000, firstTokenMs: 100);
+
+        Assert.Null(timings.CachePercent);
+    }
+
+    /// <summary>
+    /// The LAST report of the turn wins: usage may arrive in several chunks, and the staging slot
+    /// is overwritten by each one, so a re-applied turn never sums them.
+    /// </summary>
+    [Fact]
+    public void CachePercent_IsTheLastReportOfTheTurn()
+    {
+        var timings = new MessageTimings();
+        var capture = Capture(10);
+
+        capture.PromptCache = new PromptCacheHit(50, 200);
+        MessageTimingsCalculator.Apply(timings, capture, elapsedMs: 500, firstTokenMs: 100);
+        Assert.Equal(25, timings.CachePercent);
+
+        capture.PromptCache = new PromptCacheHit(180, 200);
+        MessageTimingsCalculator.Apply(timings, capture, elapsedMs: 1000, firstTokenMs: 100);
+        Assert.Equal(90, timings.CachePercent);
+    }
+
+    /// <summary>
+    /// A regenerated message must not keep the PREVIOUS attempt's percentage: a turn that reports
+    /// no cache leaves the staging slot null, and Apply overwrites the field with null.
+    /// </summary>
+    [Fact]
+    public void CachePercent_IsCleared_WhenTheNextTurnReportsNoCache()
+    {
+        var timings = new MessageTimings();
+        var capture = Capture(10);
+        capture.PromptCache = new PromptCacheHit(150, 200);
+        MessageTimingsCalculator.Apply(timings, capture, elapsedMs: 1000, firstTokenMs: 100);
+
+        // The per-turn reset is what makes the slot null for the next attempt.
+        capture.ResetPerTurnCounters();
+        MessageTimingsCalculator.Apply(timings, capture, elapsedMs: 1000, firstTokenMs: 100);
+
+        Assert.Null(timings.CachePercent);
+    }
 }

@@ -31,7 +31,8 @@ class FakeClientRequest extends EventEmitter {
 class FakeIncomingMessage extends EventEmitter {
     statusCode: number = 200;
     statusMessage: string = 'OK';
-    headers: Record<string, string> = {};
+    // Same shape as node's IncomingHttpHeaders: a header may repeat (string[]).
+    headers: Record<string, string | string[] | undefined> = {};
     constructor() {
         super();
     }
@@ -256,6 +257,39 @@ describe('networkProxy', () => {
             const endMsg = postMessageStub.getCall(2).args[0];
             expect(endMsg.payload.type).to.equal('end');
             expect(endMsg.payload.success).to.be.true;
+        });
+
+        it('should forward response headers so the usage strip can read the rate-limit pair', async () => {
+            const fakeReq = new FakeClientRequest();
+            const fakeRes = new FakeIncomingMessage();
+            fakeRes.statusCode = 200;
+            fakeRes.statusMessage = 'OK';
+            fakeRes.headers = {
+                'content-type': 'application/json',
+                'x-ratelimit-limit': '200',
+                'x-ratelimit-remaining': ['185', '180'],
+            };
+
+            setupMockResponse(httpStub.request, fakeReq, fakeRes, [
+                Buffer.from('{}'),
+            ]);
+
+            const postMessageStub = sinon.stub();
+            const fakePanel: any = {
+                webview: { postMessage: postMessageStub },
+            };
+
+            await handleNetworkProxyRequest(fakePanel, {
+                requestId: 'req-h',
+                url: 'http://localhost:3000/api',
+                method: 'GET',
+                headers: {},
+            });
+
+            const headersMsg = postMessageStub.getCall(0).args[0];
+            expect(headersMsg.payload.headers['x-ratelimit-limit']).to.equal('200');
+            // Array values are joined: the C# side reads one string per header name.
+            expect(headersMsg.payload.headers['x-ratelimit-remaining']).to.equal('185, 180');
         });
 
         it('should send headers and end without chunk for empty body', async () => {

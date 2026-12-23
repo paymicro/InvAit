@@ -95,7 +95,7 @@ export async function handleNetworkProxyRequest(
 
             panel.webview.postMessage({
                 type: 'VsStreamingPacket',
-                payload: { type: 'headers', requestId, statusCode: response.statusCode, statusText: response.statusMessage || '' }
+                payload: { type: 'headers', requestId, statusCode: response.statusCode, statusText: response.statusMessage || '', headers: flattenHeaders(response.headers) }
             });
 
             if (responseText) {
@@ -115,7 +115,7 @@ export async function handleNetworkProxyRequest(
         // Streaming: forward chunks as they arrive
         panel.webview.postMessage({
             type: 'VsStreamingPacket',
-            payload: { type: 'headers', requestId, statusCode: response.statusCode, statusText: response.statusMessage || '' }
+            payload: { type: 'headers', requestId, statusCode: response.statusCode, statusText: response.statusMessage || '', headers: flattenHeaders(response.headers) }
         });
 
         const decoder = new TextDecoder('utf-8');
@@ -159,6 +159,26 @@ export async function handleNetworkProxyRequest(
             payload: { type: 'end', requestId, success: false, error: errorMsg }
         });
     }
+}
+
+/**
+ * Normalises node's IncomingHttpHeaders into a plain string map for postMessage.
+ *
+ * The response headers MUST reach the webview: the usage strip reads
+ * `x-ratelimit-limit` / `x-ratelimit-remaining` from them, and a proxy that forwards
+ * only the status code silently kills that channel in VS Code (the chunk-level
+ * `limits[]` array still works, so the loss is invisible until a relay sends only headers).
+ * Array values are joined, undefined values dropped — the same shape the request side sends.
+ */
+function flattenHeaders(headers: http.IncomingHttpHeaders): Record<string, string> {
+    const result: Record<string, string> = {};
+    for (const [name, value] of Object.entries(headers)) {
+        if (value === undefined) {
+            continue;
+        }
+        result[name] = Array.isArray(value) ? value.join(', ') : value;
+    }
+    return result;
 }
 
 /**

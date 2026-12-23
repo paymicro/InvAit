@@ -53,6 +53,19 @@ and unit-tested (`MessageTimingsCalculatorTests`):
 - The window has a floor of 50 ms only to keep the division finite when the whole answer arrives in
   one delta. A floor of one second used to under-report every sub-second answer by exactly the token
   count, and short answers are the common case.
+- `CachePercent` — the prompt-cache share of **this turn's** request (0..100), or `null` when the
+  provider reported no `cached_tokens`. It is read from the turn's staging slot
+  (`CompletionsResult.PromptCache`), so the LAST usage report of the turn wins and a regenerated
+  message cannot keep the previous attempt's number. Per MESSAGE, not per session: the session keeps
+  its own accumulated total (`ConversationSession.PromptCache`, a `long` running sum — see
+  [llm-transport.md](llm-transport.md#what-the-provider-reports-about-consumption)).
+  `ChatMessageView` renders it as a badge only when it is **> 0**: a provider answering "0 cached
+  tokens" says "the cache did not help", and a 0% badge on every message would read as "this
+  provider does not report it at all". The badge is deliberately NOT under the first-token gate the
+  other timing badges sit behind: a fully cached prompt is exactly what produces the shortest TTFT,
+  so gating it there would hide the badge precisely where it is most informative. Its tooltip uses
+  its own resource (`UsageCachedTokensMessage`) because the header gauge shows a DIFFERENT quantity
+  — the session total — and the two must not be labelled identically.
 
 ### `NeedsCompression(session)` / `CompressSessionAsync(...)`
 

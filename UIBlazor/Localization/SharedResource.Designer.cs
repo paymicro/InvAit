@@ -1348,7 +1348,7 @@ namespace UIBlazor.Localization {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to {0}/{1} in {2}s.
+        ///   Looks up a localized string similar to {0}/{1} in {2}.
         /// </summary>
         public static string RetryNoteFormat {
             get {
@@ -1753,6 +1753,15 @@ namespace UIBlazor.Localization {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to {0}: {1:N0}.
+        /// </summary>
+        public static string ToolCallsTooltipFormat {
+            get {
+                return ResourceManager.GetString("ToolCallsTooltipFormat", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to Create file.
         /// </summary>
         public static string ToolCreateFile {
@@ -1983,6 +1992,87 @@ namespace UIBlazor.Localization {
         public static string TooManyImages {
             get {
                 return ResourceManager.GetString("TooManyImages", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Cached tokens (session).
+        /// </summary>
+        public static string UsageCachedTokens {
+            get {
+                return ResourceManager.GetString("UsageCachedTokens", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Cached tokens of this message.
+        /// </summary>
+        public static string UsageCachedTokensMessage {
+            get {
+                return ResourceManager.GetString("UsageCachedTokensMessage", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Completion tokens.
+        /// </summary>
+        public static string UsageLimitCompletionToken {
+            get {
+                return ResourceManager.GetString("UsageLimitCompletionToken", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to not allowed.
+        /// </summary>
+        public static string UsageLimitNotAllowed {
+            get {
+                return ResourceManager.GetString("UsageLimitNotAllowed", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to {0} — {1}.
+        /// </summary>
+        public static string UsageLimitNotAllowedFormat {
+            get {
+                return ResourceManager.GetString("UsageLimitNotAllowedFormat", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Prompt tokens.
+        /// </summary>
+        public static string UsageLimitPromptToken {
+            get {
+                return ResourceManager.GetString("UsageLimitPromptToken", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Rate limit.
+        /// </summary>
+        public static string UsageLimitRateLimit {
+            get {
+                return ResourceManager.GetString("UsageLimitRateLimit", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Requests.
+        /// </summary>
+        public static string UsageLimitRequest {
+            get {
+                return ResourceManager.GetString("UsageLimitRequest", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to {0}: {1:N0} / {2:N0} ({3}%).
+        /// </summary>
+        public static string UsageLimitTooltipFormat {
+            get {
+                return ResourceManager.GetString("UsageLimitTooltipFormat", resourceCulture);
             }
         }
         

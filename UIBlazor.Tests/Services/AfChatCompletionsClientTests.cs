@@ -655,4 +655,224 @@ public class AfChatCompletionsClientTests
         Assert.Equal(JsonValueKind.String, content.ValueKind);
         Assert.Equal("hi", content.GetString());
     }
+
+    // ------------------------------------------------------------------
+    // (l) provider quota: limits[] in the final chunk
+    // ------------------------------------------------------------------
+
+    [Fact(Timeout = 20000)]
+    public async Task Streaming_LimitsArray_MapsToProviderUsageLimits()
+    {
+        var sse = """
+            data: {"id":"1","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[{"index":0,"message":null,"delta":{"role":"assistant","content":"answer"},"finish_reason":null}],"usage":null}
+
+            data: {"id":"1","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[],"usage":{"prompt_tokens":89595,"completion_tokens":8764,"total_tokens":98359,"prompt_tokens_details":{"cached_tokens":89088},"completion_tokens_details":{"reasoning_tokens":8531}},"limits":[{"type":"completionToken","allowed":true,"limit":150000,"used":124190},{"type":"promptToken","allowed":true,"limit":15000000,"used":1352891},{"type":"request","allowed":true,"limit":200,"used":15}]}
+
+            data: [DONE]
+
+            """;
+        using var server = StartSseServer(sse);
+        using var client = CreateClient(server);
+
+        var updates = await CollectUpdates(client);
+
+        var limits = updates
+            .Select(u => u.AdditionalProperties?[ProviderUsageLimits.AdditionalPropertiesKey])
+            .OfType<ProviderUsageLimits>()
+            .Single();
+
+        Assert.Equal(3, limits.Limits.Count);
+        var completion = limits.Limits.Single(l => l.Type == "completionToken");
+        Assert.Equal(150_000, completion.Limit);
+        Assert.Equal(124_190, completion.Used);
+        Assert.True(completion.Allowed);
+        Assert.Equal(82, completion.Percent);
+        Assert.Equal(15, limits.Limits.Single(l => l.Type == "request").Used);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task Streaming_CachedTokens_MapsToCachedInputTokenCount()
+    {
+        var sse = """
+            data: {"id":"1","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[],"usage":{"prompt_tokens":89595,"completion_tokens":8764,"total_tokens":98359,"prompt_tokens_details":{"cached_tokens":89088}}}
+
+            data: [DONE]
+
+            """;
+        using var server = StartSseServer(sse);
+        using var client = CreateClient(server);
+
+        var updates = await CollectUpdates(client);
+
+        var usage = updates.SelectMany(u => u.Contents.OfType<UsageContent>()).Single();
+        Assert.Equal(89_088L, usage.Details.CachedInputTokenCount);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task Streaming_NoLimitsAndNoHeaders_LeavesAdditionalPropertiesEmpty()
+    {
+        // A provider that reports neither must not make the transport allocate a bag per chunk.
+        var sse = """
+            data: {"id":"1","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[{"index":0,"message":null,"delta":{"role":"assistant","content":"hi"},"finish_reason":null}],"usage":null}
+
+            data: [DONE]
+
+            """;
+        using var server = StartSseServer(sse);
+        using var client = CreateClient(server);
+
+        var updates = await CollectUpdates(client);
+
+        Assert.All(updates, u => Assert.Null(u.AdditionalProperties));
+    }
+
+    // ------------------------------------------------------------------
+    // (m) provider quota: x-ratelimit-* headers
+    // ------------------------------------------------------------------
+
+    [Fact(Timeout = 20000)]
+    public async Task Streaming_RateLimitHeaders_MapToProviderUsageLimits()
+    {
+        var sse = """
+            data: {"id":"1","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[{"index":0,"message":null,"delta":{"role":"assistant","content":"hi"},"finish_reason":null}],"usage":null}
+
+            data: [DONE]
+
+            """;
+        using var server = WireMockServer.Start();
+        server
+            .Given(Request.Create().WithPath("/v1/chat/completions").UsingPost())
+            .RespondWith(Response.Create()
+                .WithStatusCode(200)
+                .WithHeader("Content-Type", "text/event-stream")
+                .WithHeader("x-ratelimit-limit", "200")
+                .WithHeader("x-ratelimit-remaining", "185")
+                .WithBody(sse));
+        using var client = CreateClient(server);
+
+        var updates = await CollectUpdates(client);
+
+        // The headers describe the ACCOUNT, not a chunk: they ride the FIRST emitted update.
+        var limits = Assert.IsType<ProviderUsageLimits>(
+            updates[0].AdditionalProperties![ProviderUsageLimits.AdditionalPropertiesKey]);
+        Assert.Equal(200, limits.RateLimitLimit);
+        Assert.Equal(185, limits.RateLimitRemaining);
+        Assert.Empty(limits.Limits);
+
+        // ...and are not repeated on every later chunk.
+        Assert.All(updates.Skip(1), u => Assert.Null(u.AdditionalProperties));
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task Streaming_NonNumericRateLimitHeader_IsIgnored()
+    {
+        var sse = """
+            data: {"id":"1","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[{"index":0,"message":null,"delta":{"role":"assistant","content":"hi"},"finish_reason":null}],"usage":null}
+
+            data: [DONE]
+
+            """;
+        using var server = WireMockServer.Start();
+        server
+            .Given(Request.Create().WithPath("/v1/chat/completions").UsingPost())
+            .RespondWith(Response.Create()
+                .WithStatusCode(200)
+                .WithHeader("Content-Type", "text/event-stream")
+                .WithHeader("x-ratelimit-limit", "unlimited")
+                .WithBody(sse));
+        using var client = CreateClient(server);
+
+        var updates = await CollectUpdates(client);
+
+        Assert.All(updates, u => Assert.Null(u.AdditionalProperties));
+    }
+
+    /// <summary>
+    /// A header repeated across several values: the FIRST numeric one wins (a relay may append a
+    /// second value, and a non-numeric first value must not hide a usable second one).
+    /// </summary>
+    [Fact(Timeout = 20000)]
+    public async Task Streaming_RepeatedRateLimitHeader_UsesFirstNumericValue()
+    {
+        var sse = """
+            data: {"id":"1","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[{"index":0,"message":null,"delta":{"role":"assistant","content":"hi"},"finish_reason":null}],"usage":null}
+
+            data: [DONE]
+
+            """;
+        using var server = WireMockServer.Start();
+        server
+            .Given(Request.Create().WithPath("/v1/chat/completions").UsingPost())
+            .RespondWith(Response.Create()
+                .WithStatusCode(200)
+                .WithHeader("Content-Type", "text/event-stream")
+                .WithHeader("x-ratelimit-limit", "n/a", "200")
+                .WithBody(sse));
+        using var client = CreateClient(server);
+
+        var updates = await CollectUpdates(client);
+
+        var limits = Assert.IsType<ProviderUsageLimits>(
+            updates[0].AdditionalProperties![ProviderUsageLimits.AdditionalPropertiesKey]);
+        Assert.Equal(200, limits.RateLimitLimit);
+    }
+
+    /// <summary>
+    /// A <c>limits</c> entry without a type is dropped: an indicator with no name cannot tell the
+    /// user WHICH quota it describes.
+    /// </summary>
+    [Fact(Timeout = 20000)]
+    public async Task Streaming_LimitWithoutType_IsDropped()
+    {
+        var sse = """
+            data: {"id":"1","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15},"limits":[{"type":"","limit":100,"used":1},{"type":"request","limit":200,"used":15}]}
+
+            data: [DONE]
+
+            """;
+        using var server = StartSseServer(sse);
+        using var client = CreateClient(server);
+
+        var updates = await CollectUpdates(client);
+
+        var limits = updates
+            .Select(u => u.AdditionalProperties?[ProviderUsageLimits.AdditionalPropertiesKey])
+            .OfType<ProviderUsageLimits>()
+            .Single();
+
+        var only = Assert.Single(limits.Limits);
+        Assert.Equal("request", only.Type);
+    }
+
+    // ------------------------------------------------------------------
+    // (n) non-streaming: the same quota channel
+    // ------------------------------------------------------------------
+
+    [Fact(Timeout = 20000)]
+    public async Task NonStreaming_LimitsAndHeaders_MapToProviderUsageLimits()
+    {
+        var json = """
+            {"id":"1","object":"chat.completion","created":1,"model":"test-model","choices":[{"index":0,"message":{"role":"assistant","content":"answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"prompt_tokens_details":{"cached_tokens":4}},"limits":[{"type":"request","allowed":true,"limit":200,"used":15}]}
+            """;
+        using var server = WireMockServer.Start();
+        server
+            .Given(Request.Create().WithPath("/v1/chat/completions").UsingPost())
+            .RespondWith(Response.Create()
+                .WithStatusCode(200)
+                .WithHeader("Content-Type", "application/json")
+                .WithHeader("x-ratelimit-limit", "200")
+                .WithHeader("x-ratelimit-remaining", "185")
+                .WithBody(json));
+        using var client = CreateClient(server, p => p.Stream = false);
+
+        var response = await client.GetResponseAsync(
+            [new ChatMessage(ChatRole.User, "hi")], cancellationToken: TestContext.Current.CancellationToken);
+
+        var limits = Assert.IsType<ProviderUsageLimits>(
+            response.AdditionalProperties![ProviderUsageLimits.AdditionalPropertiesKey]);
+        Assert.Equal(15, limits.Limits.Single().Used);
+        // The chunk-level limits win over the headers: both describe the same quota.
+        Assert.Equal(200, limits.RateLimitLimit);
+        Assert.Equal(4L, response.Usage!.CachedInputTokenCount);
+    }
 }

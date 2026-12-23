@@ -51,6 +51,17 @@ public class SubAgentMessage
     private ConversationSession? _session;
 
     /// <summary>
+    /// The session mirroring this branch's history, or null before the branch started.
+    /// <para>
+    /// Read-only view for the UI: the usage strip takes the provider quota and the prompt-cache
+    /// hit from here, because the transport writes them into the session it streams into — and a
+    /// branch streams into its OWN session.
+    /// </para>
+    /// </summary>
+    [JsonIgnore]
+    public ConversationSession? Session => _session;
+
+    /// <summary>
     /// Attaches a <see cref="ConversationSession"/> so that message mutations on this
     /// <see cref="SubAgentMessage"/> automatically propagate to the session.
     /// This establishes <see cref="SubAgentMessage"/> as the single source of truth;

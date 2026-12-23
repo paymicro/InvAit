@@ -1,0 +1,62 @@
+/* Header usage strip: one compact line of icon + circular gauge.
+   Styles live here (scoped CSS) rather than in app.css: the strip is a single component's
+   layout, and app.css is the shared stylesheet.
+
+   The root rule deliberately sets NO `display`: a scoped selector is `.usage-indicators[b-xxx]`
+   (specificity 0,2,0) and would beat the shared `.hide-350 { display: none }` (0,1,0) from
+   app.css, so the strip would stop hiding on a narrow window. The flex row lives on .usage-line. */
+.usage-indicators {
+    flex: 1;
+    margin: 0 1rem;
+    min-width: 0;
+}
+
+/* Inside the sub-agent header the strip is one item of a flex row that already distributes
+   space: `flex: 1` and the side margin would push the status badge and the time ticker away
+   from the edge. */
+.subagent-header-right .usage-indicators {
+    flex: 0 1 auto;
+    margin: 0;
+}
+
+.usage-line {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 0.75rem;
+    /* The strip must never push the header actions out: with 7 indicators it would grow past
+       the old 300px cap and squeeze .rz-chat-header-actions (which is flex: 1). */
+    min-width: 0;
+    overflow: hidden;
+    margin-right: 0.5rem;
+}
+
+.usage-item {
+    display: flex;
+    color: var(--rz-text-secondary-color);
+    font-size: 0.7rem;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+    .usage-item i {
+        font-size: 0.75rem;
+        flex-shrink: 0;
+    }
+    /* Radzen sizes the circular gauge in rem (sm = 2rem), which is a third of the header height.
+       The gauge is a STATUS dot here, not a progress widget: shrink it to the icon's scale. */
+    .usage-item ::deep .rz-progressbar-circular {
+        width: 2rem;
+        height: 2rem;
+        font-size: 0.75rem;
+        flex-shrink: 0;
+    }
+
+    .usage-item ::deep .rz-progressbar-circular-value {
+        stroke-width: 4px;
+    }
+
+.usage-value {
+    font-variant-numeric: tabular-nums;
+    margin-left: 2px;
+}

@@ -32,4 +32,27 @@ public class MessageTimings
 
     /// <summary>Из <see cref="Tokens"/>: доля размышлений (входит в скорость, не входит в контекст).</summary>
     public int ReasoningTokens { get; set; } = 0;
+
+    /// <summary>
+    /// Доля ПРОМПТА этого сообщения, обслуженная из кэша провайдера, 0..100; <c>null</c> — провайдер
+    /// не сообщил <c>cached_tokens</c> (или не считает его вовсе).
+    /// <para>
+    /// ОДНОГО ответа, а не сессии: у сессии своя накопленная сумма
+    /// (<see cref="ConversationSession.PromptCache"/>, <c>long</c>), а здесь — процент конкретного
+    /// запроса, чтобы по истории было видно, где кэш сработал, а где нет. Поэтому и хранится в файле
+    /// сессии вместе с остальными таймингами сообщения: это факт истории, а не текущего запуска.
+    /// </para>
+    /// <para>
+    /// Берётся ПОСЛЕДНЕЕ значение хода: usage может прийти несколькими чанками, и побеждает
+    /// последний отчёт (<see cref="Services.MessageTimingsCalculator.Apply"/>).
+    /// </para>
+    /// </summary>
+    /// <remarks>
+    /// WhenWritingNull — по конвенции остальных опциональных полей сообщения
+    /// (<see cref="VisualChatMessage.Model"/>): без него в файл сессии для каждого сообщения
+    /// писалось бы <c>"CachePercent":null</c>. Отсутствующее свойство читается как null, что и
+    /// означает «провайдер не сообщил».
+    /// </remarks>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? CachePercent { get; set; }
 }

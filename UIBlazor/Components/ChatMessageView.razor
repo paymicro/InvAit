@@ -82,7 +82,7 @@
                 {
                     <div class="retry-countdown" style="margin-top: 0.5rem; color: var(--rz-warning); font-size: 0.85rem; display: flex; align-items: center; gap: 0.25rem;">
                         <RadzenIcon Icon="autorenew" class="rz-spin" Style="font-size: 1rem;" />
-                        <span>@SharedResource.RetryIn @Message.RetryCountdown... (@Message.RetryAttempt / @Message.MaxRetryAttempts)</span>
+                        <span>@SharedResource.RetryIn @ClockText.Format(Message.RetryCountdown * 1000.0, roundUp: true) (@Message.RetryAttempt / @Message.MaxRetryAttempts)</span>
                     </div>
                 }
             </div>
@@ -128,26 +128,46 @@
                     }
                 }
                 <div class="message-badges">
-                    @if (CommonSettingsProvider.Current.ShowMessageTimings && Message.Timings is { FirstToken.TotalMilliseconds: > 100 })
+                    @if (CommonSettingsProvider.Current.ShowMessageTimings && Message.Timings is { } timings)
                     {
-                        <Tooltip Text="@SharedResource.FirstToken">
-                            <RadzenBadge BadgeStyle="BadgeStyle.Light">
-                                <i class="fa-solid fa-arrow-right-arrow-left"></i> @Message.Timings.FirstToken.TotalSeconds.ToString("F1")
+                        @* Гейт по FirstToken — только для бейджей таймингов: на быстром ответе
+                           (TTFT ≤ 100 мс) они не говорят ничего полезного. Кэш из-под него
+                           ВЫВЕДЕН: полностью закэшированный промпт как раз и даёт самый короткий
+                           TTFT, то есть бейдж «90% из кэша» чаще всего скрывался бы именно там,
+                           где он информативнее всего. *@
+                        @if (timings.FirstToken.TotalMilliseconds > 100)
+                        {
+                            <Tooltip Text="@SharedResource.FirstToken">
+                                <RadzenBadge BadgeStyle="BadgeStyle.Light">
+                                    <i class="fa-solid fa-arrow-right-arrow-left"></i> @timings.FirstToken.TotalSeconds.ToString("F1")
+                                </RadzenBadge>
+                            </Tooltip>
+                            <RadzenBadge BadgeStyle="BadgeStyle.Light" >
+                                <i class="fa-regular fa-clock"></i> @timings.TokensInSec.ToString("F1") t/s
                             </RadzenBadge>
-                        </Tooltip>
-                        <RadzenBadge BadgeStyle="BadgeStyle.Light" >
-                            <i class="fa-regular fa-clock"></i> @Message.Timings.TokensInSec.ToString("F1") t/s
-                        </RadzenBadge>
-                        <Tooltip Text="@TokensTitle">
-                            <RadzenBadge BadgeStyle="BadgeStyle.Light">
-                                <i class="fa-solid @(Message.IsStreaming ? "fa-jello" : "") fa-pen"></i> @Message.Timings.Tokens tok
-                            </RadzenBadge>
-                        </Tooltip>
-                        <Tooltip Text="@TotalSecTotal">
-                            <RadzenBadge BadgeStyle="BadgeStyle.Light">
-                                <i class="@(Message.IsStreaming ? "fa-regular fa-hourglass fa-spin" : "fa-solid fa-flag")"></i> @Message.Timings.Total.TotalSeconds.ToString("F1")
-                            </RadzenBadge>
-                        </Tooltip>
+                            <Tooltip Text="@TokensTitle">
+                                <RadzenBadge BadgeStyle="BadgeStyle.Light">
+                                    <i class="fa-solid @(Message.IsStreaming ? "fa-jello" : "") fa-pen"></i> @timings.Tokens tok
+                                </RadzenBadge>
+                            </Tooltip>
+                            <Tooltip Text="@TotalSecTotal">
+                                <RadzenBadge BadgeStyle="BadgeStyle.Light">
+                                    <i class="@(Message.IsStreaming ? "fa-regular fa-hourglass fa-spin" : "fa-solid fa-flag")"></i> @timings.Total.TotalSeconds.ToString("F1")
+                                </RadzenBadge>
+                            </Tooltip>
+                        }
+                        @* Кэш промпта ИМЕННО ЭТОГО сообщения. Ноль не показываем: провайдер,
+                           ответивший «0 из кэша», говорит «кэш не помог», а бейдж «0%» на каждом
+                           сообщении читался бы как «провайдер вообще не считает». null (провайдер
+                           не сообщил cached_tokens) тоже без бейджа. *@
+                        @if (timings.CachePercent is > 0 and var cachePercent)
+                        {
+                            <Tooltip Text="@SharedResource.UsageCachedTokensMessage">
+                                <RadzenBadge BadgeStyle="BadgeStyle.Light">
+                                    <i class="fa-solid fa-bolt"></i> @(cachePercent)%
+                                </RadzenBadge>
+                            </Tooltip>
+                        }
                     }
                 </div>
             </RadzenStack>

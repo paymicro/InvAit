@@ -23,6 +23,87 @@ request left the machine and turn every call into a timeout error.
 A burned window surfaces as `LlmApiException` (transient), so it spends the retry budget instead of
 ending the run.
 
+## What the provider reports about consumption
+
+The header strip (`UsageIndicators`) shows more than the context position: the provider's own
+quota, the prompt-cache hit ACCUMULATED over the session and the tool-call count. The same component renders
+the sub-agent header (`SubAgent` parameter), where the quota and the cache hit come from the
+session that mirrors the branch's history — the transport writes them into the session it streams
+into, and a branch streams into its OWN session. Only the cache hit has a typed slot in
+Microsoft.Extensions.AI (`UsageDetails.CachedInputTokenCount`); the quota has none, so it rides the
+generic `AdditionalProperties` bag of `ChatResponse` / `ChatResponseUpdate` under ONE key,
+`ProviderUsageLimits.AdditionalPropertiesKey` — the transport writes it, `AfDeltaMapper` reads it.
+
+| Number | Where it comes from | Lifetime |
+|--------|---------------------|----------|
+| `cached_tokens` | `prompt_tokens_details.cached_tokens` (Chat Completions) / `input_tokens_details.cached_tokens` (Responses) → the standard `UsageDetails.CachedInputTokenCount` slot | **accumulated over the session** — a response without it adds nothing |
+| `limits[]` | the final Chat Completions chunk (relay extension; OpenAI itself does not send it) | **per response** — a turn that reports none REMOVES the value |
+| `x-ratelimit-limit` / `x-ratelimit-remaining` | response headers, read once right after `SendAsync` | **per response**, same as `limits[]` |
+| tool calls | `ConversationSession.CountToolCalls()` — the history, not the provider | recomputed from the session |
+| `message.Timings.CachePercent` | the same `cached_tokens`, but as a share of THIS message's prompt | **per message**, persisted with the timings; rendered only when > 0, and NOT under the first-token gate |
+
+Five rules are load-bearing:
+
+- **The chunk wins over the headers.** Both describe the same quota, so the UI shows the headers
+  ONLY when no chunk-level limit arrived (`UsageIndicatorBuilder.BuildLimits`): two gauges for one
+  number would disagree the moment one of them lags. The headers are attached to the FIRST emitted
+  update of a response, not to every chunk — a quota is a property of the account, not of a chunk.
+- **The cache hit ACCUMULATES, the quota does not.** `PromptCacheHit` is a running total
+  (`long`, saturating) of `cached_tokens` against the sum of the prompts they were measured on:
+  `AfUsageHelpers.CaptureUsage` STAGES the response's report on `CompletionsResult.PromptCache` and
+  `AfDeltaMapper.FinalizePromptCache` adds it to `session.PromptCache` at the END of the turn. A
+  response that reports usage WITHOUT `cached_tokens` contributes NOTHING — neither numerator nor
+  denominator — so a provider that stopped reporting cannot dilute the share with prompts it never
+  measured. The quota keeps the opposite rule: `AfDeltaMapper.FinalizeLimits` publishes
+  `session.UsageLimits` at the END of the turn — the response's quota, or `null` when it reported
+  none. The cache accumulator has NO reset at all, and the quota's reset happens at the END of the
+  turn: a reset at the START would blank the quota indicator for the whole generation and bring it
+  back only in the final usage chunk. A turn that never
+  finishes (cancelled, failed) commits nothing, so it keeps whatever the previous response
+  published. Inside one response the quota is merged last-non-empty-wins
+  (`ProviderUsageLimits.Merge`) — a chunk without limits must not blank what the same response
+  reported a moment ago. The quota is committed ONCE, at the end: writing it per chunk would leave
+  a PARTIAL value (headers only) in the session when the stream is abandoned between the headers
+  and the final `limits[]` chunk.
+- **Compression does not touch either field.** The summarizer streams into the SAME session (there
+  is nowhere else to put `TotalTokens`), so `CompressSessionCoreAsync` saves and restores
+  `UsageLimits`/`PromptCache` around the call — without it every compression wiped the quota
+  indicators, because the summarizer reports no limits. For the accumulator the restore also
+  ROLLS BACK the increment the summarizer's own turn made: its prompt is a service request, not
+  the one the user is asking about.
+- **Neither SESSION field is persisted.** Both are `[JsonIgnore]` on `ConversationSession`: a value restored from
+  a session file would describe a limit that expired days ago — a lie in the one place the user
+  looks to decide whether to keep working — and a cache total would claim savings this run never
+  made.
+- **The non-streaming path carries the same bag.** `AfCompletionsAdapter.YieldComplete` copies
+  `ChatResponse.AdditionalProperties` onto the first update it emits; dropping it there would make
+  the non-streaming path report no limits while the streaming one does.
+
+Colour is decided by ONE function, `UsageIndicatorBuilder.StyleFor`: above **60 %** of a limit the
+gauge turns `Warning`, above **85 %** `Danger`. The thresholds are strict (`>`), so a value sitting
+on the boundary does not flicker between two colours as it moves by one token. A counter with no
+denominator (tool calls) draws no gauge at all — an empty circle would claim a limit that does not
+exist. The prompt-cache gauge is NOT coloured by them: a high cache share is good news, and the
+thresholds answer "how close to the limit", which is the wrong question there.
+
+A provider quota is named by its own `type` (`completionToken`, `promptToken`, `request`), and an
+unknown type is shown VERBATIM: inventing a translation would hide which quota is nearly
+exhausted. The Responses transport does not fill the quota bag yet — the channel is shared, so
+adding it there is one call site.
+
+The **`x-ratelimit-*` channel works in both hosts**: the VS Code webview proxy forwards the response
+headers with the status (`networkProxy.ts` → `flattenHeaders` → `app.js` →
+`VscodeResponseBridge.ReceiveHeaders`), so `ReadRateLimitHeaders` sees the same pair there as it
+does in VS. Before that forwarding existed the channel was silently dead in VS Code — the
+`limits[]` array still worked, which is why the loss was invisible until a relay sent only headers.
+
+The tool-call counter is the one number that does NOT come from the provider:
+`ConversationSession.CountToolCalls()` walks the history and counts every call the model
+REQUESTED, a rejected or denied one included — that is what the transcript shows, so the number
+agrees with what the user can count by eye. It is deliberately NOT the sub-agent rule
+(`SubAgentMessage.ToolCallsUsed` counts only calls that actually ran): that one is a budget, and a
+budget must not charge for work that never happened.
+
 ## Multimodal input (images)
 
 A pasted screenshot rides the same request as the text, one owner per hop:
@@ -103,8 +184,14 @@ Two independent implementations, same numbers:
 
 | Where | Budget | Delays |
 |-------|--------|--------|
-| `AIChat.HandleErrorAsync` (main agent, one turn) | `CommonOptions.MaxRetries`, default **10** | `RetryHandler.GetRetryDelay`: 2, 5, 10, then 20 s |
+| `AIChat.HandleErrorAsync` (main agent, one turn) | `CommonOptions.MaxRetries`, default **10** | `RetryHandler.GetRetryDelay(attempt, statusCode)`: 2, 5, 10, then 20 s — or, on a **429**, 60 s × attempt with a 300 s ceiling |
 | `AfSubAgentOrchestrator.RunBranchTurnAsync` (one branch, whole run) | same setting | same |
+
+The status is what picks the schedule, so it has to reach the handler: `HandleErrorAsync` passes
+`(ex as LlmApiException)?.StatusCode` and `TrySpendRetryAttemptAsync` passes
+`(failure as LlmApiException)?.StatusCode`. An empty turn has no status at all and keeps the short
+table. `IRetryHandler.GetRetryDelay` takes the status as an OPTIONAL parameter — one table, one
+place, and a `null` status means exactly what it meant before the parameter existed.
 
 A turn that arrives EMPTY (no content, no reasoning, no tool call) spends the same budget — see
 [An empty turn is retried too](#an-empty-turn-is-retried-too).
@@ -146,7 +233,7 @@ and before this rule the run was over:
 
 | Loop | Before | Now |
 |------|--------|-----|
-| `AIChat.RunSingleTurnAsync` | the empty bubble was dropped and the method returned `null` — the run ended silently, the user's prompt stayed unanswered with no explanation | one attempt of the same budget; each retried attempt leaves a technical note (`1/3 in 2s — empty response`), and the deciding attempt leaves a terminal one |
+| `AIChat.RunSingleTurnAsync` | the empty bubble was dropped and the method returned `null` — the run ended silently, the user's prompt stayed unanswered with no explanation | one attempt of the same budget; each retried attempt leaves a technical note (`1/3 in 0:02 — empty response`), and the deciding attempt leaves a terminal one |
 | `AfSubAgentOrchestrator.RunBranchTurnAsync` | the turn never materialized, the loop saw "no tool calls" and broke out, the parent received `(Sub-agent returned an empty response.)` | the same `TrySpendRetryAttemptAsync` a thrown failure uses; when the budget is gone the branch ends `Completed` with the empty marker plus a `(No output after N attempt(s).)` note |
 
 Four properties are load-bearing:
@@ -226,16 +313,32 @@ Ten attempts for a flapping relay or a transient `5xx` is defensible; it is exac
 is for. The defect was that the same budget was spent on permanent failures, which is what the
 classification fixes. It does **not** narrow the window for genuinely transient trouble.
 
-### Known gap: provider rate limits
+### Rate limits: a minute per attempt
 
-`429` is retried, but with blind backoff: the codebase handles no `Retry-After`,
-`x-ratelimit-reset-*` or any other limit header. The provider states how long to wait and the code
-does not listen, so three attempts inside a one-minute window hit an endpoint that is already
-refusing.
+`429` is retried, but with a schedule of its own: **60 s × attempt**, capped at 300 s
+(`RetryHandler.RateLimitCeilingSeconds`). The first retry waits a minute, the second two, the third
+three — and from the fifth on it stays at five.
 
-This is a **deliberate** omission, not an oversight: provider-specific limit behaviour is left to
-the user. If it is ever implemented, see [Remaining work](#remaining-work) — §2 is written and
-ready, and §3/§5 become meaningful only then.
+Why a separate schedule: the 2/5/10/20 s table is for failures that recover on their own (a flapping
+relay, a `5xx`). A rate limit is not a hiccup — the endpoint is refusing until its window rolls over,
+so three attempts inside one minute are three wasted hits on an endpoint that is already saying no.
+The ceiling is not decoration either: with the default budget of 10 attempts the linear growth alone
+would park ONE turn for 1+2+…+9 = 45 minutes, and a sub-agent branch for the same again. With it
+the worst case is 35 minutes (1+2+3+4+5+5+5+5+5) — still long, which is the argument for the
+time-based budget in [Remaining work](#remaining-work) §3.
+
+The wait is still an attempt counter, not a wall-clock budget — see
+[Remaining work](#remaining-work) §3.
+
+The minute schedule applies to a `429` that arrived as an HTTP STATUS. A `429` reported as an error
+event inside an otherwise successful stream is thrown with `StatusCode = null` (see
+[What is retried](#what-is-retried)) and keeps the short table — the transport never saw a status
+to record.
+
+**Still not read: the provider's own limit headers.** `Retry-After` and `x-ratelimit-reset-*` are
+ignored, so the code guesses the window instead of asking for it. That is a deliberate omission
+(provider-specific limit behaviour is left to the user), not an oversight; if it is ever
+implemented, see [Remaining work](#remaining-work) §2.
 
 ### Cost of a retry is not only time
 
@@ -260,13 +363,13 @@ would silently change what gets retried — the one thing this code must not get
 ### 2. `Retry-After` for rate limits — **deliberately not planned**
 
 Provider-side limit behaviour is left to the user: it was considered once, never implemented, and
-stays a feature request rather than a defect. `429` is already classified retryable (§1), so a
-provider that recovers on its own needs no header parsing.
+stays a feature request rather than a defect. The minute-per-attempt schedule above already gives a
+rate-limited endpoint room to recover, so a provider that recovers on its own needs no header
+parsing.
 
 If it is ever implemented: honour the header with a ceiling (so a broken header cannot freeze the UI
-for an hour), and when absent fall back to a **60 s ceiling** instead of 20 s — three attempts
-inside a one-minute window with a 20 s cap are three wasted hits on an endpoint that is already
-refusing.
+for an hour) and let it override the computed delay. The fallback is already in place — 60 s per
+attempt with a 300 s ceiling.
 
 ### 3. Budgets per class — candidate
 
@@ -303,12 +406,12 @@ the loop started over with a new one, so the only evidence lived in the log.
 Now each retry leaves a **technical message** in the history — a compact, non-LLM line:
 
 ```
-Retry 2/10 in 5s — HttpCode: 429 | rate limit
+Retry 2/10 in 2:00 — HttpCode: 429 | rate limit
 ```
 
 Properties:
 
-- **Also for a retried EMPTY turn** (`1/3 in 2s — empty response`), not only for a thrown failure: an
+- **Also for a retried EMPTY turn** (`1/3 in 0:02 — empty response`), not only for a thrown failure: an
   empty answer is retried on the same budget ([above](#an-empty-turn-is-retried-too)). A cancelled
   countdown leaves no note — the note is written AFTER the wait.
 - **Never reaches the model.** `VisualChatMessage.IsTechnical` is filtered out by `BuildWire`, by

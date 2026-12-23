@@ -485,15 +485,18 @@ internal sealed class AfResponsesClient(ConnectionProfile profile, HttpClient ht
     }
 
     /// <summary>
-    /// usage из Responses API (input_tokens/output_tokens/total_tokens + output_tokens_details)
-    /// в UsageDetails.
+    /// usage из Responses API (input_tokens/output_tokens/total_tokens + output_tokens_details
+    /// + input_tokens_details) в UsageDetails.
     /// </summary>
     private static UsageDetails BuildUsageDetails(UsagePayload usage) => new()
     {
         InputTokenCount = usage.InputTokens,
         OutputTokenCount = usage.OutputTokens,
         TotalTokenCount = usage.TotalTokens,
-        ReasoningTokenCount = usage.OutputTokensDetails?.ReasoningTokens
+        ReasoningTokenCount = usage.OutputTokensDetails?.ReasoningTokens,
+        // Кэш промпта: в Responses он лежит в input_tokens_details.cached_tokens, а не в
+        // prompt_tokens_details — без этого индикатор кэша не появился бы на Responses-профилях.
+        CachedInputTokenCount = usage.InputTokensDetails?.CachedTokens
     };
 
     // Wire-модели SSE-событий и финального ответа Responses API. snake_case ключи — через
@@ -610,6 +613,15 @@ internal sealed class AfResponsesClient(ConnectionProfile profile, HttpClient ht
 
         [JsonPropertyName("output_tokens_details")]
         public OutputTokensDetailsPayload? OutputTokensDetails { get; set; }
+
+        [JsonPropertyName("input_tokens_details")]
+        public InputTokensDetailsPayload? InputTokensDetails { get; set; }
+    }
+
+    private sealed class InputTokensDetailsPayload
+    {
+        [JsonPropertyName("cached_tokens")]
+        public long? CachedTokens { get; set; }
     }
 
     private sealed class OutputTokensDetailsPayload

@@ -198,16 +198,31 @@ internal sealed class AfCompletionsAdapter(
 
     /// <summary>
     /// Non-streaming path: the whole response as a set of deltas.
+    /// <para>
+    /// <c>AdditionalProperties</c> of the response is carried onto the FIRST emitted update: the
+    /// provider quota (<see cref="ProviderUsageLimits.AdditionalPropertiesKey"/>) rides that bag,
+    /// and dropping it here would make the non-streaming path report no limits at all while the
+    /// streaming one does.
+    /// </para>
     /// </summary>
     private static async IAsyncEnumerable<ChatResponseUpdate> YieldComplete(ChatResponse response)
     {
+        var first = true;
         foreach (var message in response.Messages)
         {
-            yield return new ChatResponseUpdate(message.Role, message.Contents)
+            var update = new ChatResponseUpdate(message.Role, message.Contents)
             {
                 ModelId = response.ModelId,
                 FinishReason = response.FinishReason
             };
+
+            if (first && response.AdditionalProperties is { Count: > 0 } additional)
+            {
+                update.AdditionalProperties = additional.Clone();
+                first = false;
+            }
+
+            yield return update;
         }
     }
 }

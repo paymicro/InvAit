@@ -196,7 +196,7 @@ public class ConversationSessionWireHistoryTests
         // Arrange
         var session = CreateSession();
         session.AddMessage(VisualChatMessage.CreateUser("do it"));
-        session.AddMessage(VisualChatMessage.CreateTechnical("Retry 1/10 in 2s — boom"));
+        session.AddMessage(VisualChatMessage.CreateTechnical("Retry 1/10 in 0:02 — boom"));
         session.AddMessage(new VisualChatMessage { Role = ChatMessageRole.Assistant, Content = "done" });
 
         // Act

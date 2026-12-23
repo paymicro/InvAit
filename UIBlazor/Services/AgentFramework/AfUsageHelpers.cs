@@ -15,10 +15,21 @@ internal static class AfUsageHelpers
     /// <summary>
     /// Records usage data from a response. Session.TotalTokens keeps the context-relevant
     /// size: reasoning tokens are excluded because they are not resent in subsequent requests.
+    /// <para>
+    /// Also STAGES the prompt-cache hit of this response
+    /// (<c>prompt_tokens_details.cached_tokens</c>) on <paramref name="resultCapture"/>: the
+    /// provider states how much of THIS prompt it served from cache, and the session keeps a
+    /// running total of what the cache saved — see <see cref="PromptCacheHit"/>. The commit into
+    /// the session happens at the END of the turn (<c>AfDeltaMapper.FinalizePromptCache</c>), the
+    /// same rule the provider quota follows.
+    /// </para>
     /// </summary>
     public static void CaptureUsage(
         UsageDetails details, CompletionsResult resultCapture, ConversationSession targetSession)
     {
+        // Гард по ТРЁМ основным полям, а не по cached_tokens: ответ, где есть только
+        // prompt_tokens_details.cached_tokens, не даёт ни промпта, ни тотала — приняв его,
+        // мы обнулили бы TotalTokens сессии (индикатор окна контекста упал бы в 0%).
         if (details.TotalTokenCount is null && details.OutputTokenCount is null && details.InputTokenCount is null)
         {
             return;
@@ -36,6 +47,24 @@ internal static class AfUsageHelpers
             usageInfo.CompletionDetails = new CompletionTokensDetails { ReasoningTokens = (int)reasoningTokens };
             resultCapture.ReasoningTokens = usageInfo.ReasoningTokens;
         }
+
+        // cached_tokens — часть prompt_tokens, а не добавка к ним: знаменатель тот же
+        // prompt_tokens, иначе доля кэша считалась бы от несуществующего объёма.
+        //
+        // Здесь только ЗАХВАТ значения этого ответа: в счётчик сессии он попадает в конце
+        // хода (FinalizePromptCache) — так же, как квота. Ответ, usage приславший, а
+        // cached_tokens — нет, не добавляет ничего (ни числителя, ни знаменателя): он не
+        // измерял кэш, и его промпт не должен разбавлять долю.
+        //
+        // По той же причине отрицательное значение считается «не сообщено», а НЕ нулём: ноль
+        // — это законное «кэш не помог», и он добавляет знаменатель; а мусорное -5 от релея
+        // добавило бы промпт в знаменатель, не добавив ничего в числитель, — то есть понизило
+        // бы долю ровно так, как это делает отсутствие поля, но вопреки контракту «не
+        // сообщил — не вносит ничего».
+        resultCapture.PromptCache = details.CachedInputTokenCount is { } cachedTokens
+            && cachedTokens >= 0 && usageInfo.PromptTokens > 0
+            ? new PromptCacheHit(cachedTokens, usageInfo.PromptTokens)
+            : null;
 
         resultCapture.Usage = usageInfo;
         resultCapture.CompletionTokens = usageInfo.CompletionTokens;

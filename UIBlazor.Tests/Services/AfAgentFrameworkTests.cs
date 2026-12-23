@@ -441,6 +441,37 @@ public class AfAgentFrameworkTests
         Assert.Equal("Here is the result", deltas[1].Content);
     }
 
+    /// <summary>
+    /// The non-streaming path must carry the response's <c>AdditionalProperties</c> onto the
+    /// update it emits: the provider quota rides that bag, and dropping it here would make the
+    /// non-streaming path report no limits while the streaming one does.
+    /// </summary>
+    [Fact]
+    public async Task GetCompletionsAsync_NoStream_CarriesProviderLimits()
+    {
+        var message = new ChatMessage(ChatRole.Assistant, [new TextContent("direct answer")]);
+        var response = new ChatResponse(message)
+        {
+            FinishReason = ChatFinishReason.Stop,
+            ModelId = "gpt-test",
+            AdditionalProperties = new AdditionalPropertiesDictionary
+            {
+                [ProviderUsageLimits.AdditionalPropertiesKey] = new ProviderUsageLimits { RateLimitLimit = 200, RateLimitRemaining = 185 }
+            }
+        };
+        var fake = new FakeChatClient(response);
+        var adapter = CreateAdapter(fake, stream: false);
+        var session = new ConversationSession { Id = "s" };
+        var capture = new CompletionsResult();
+
+        await Collect(adapter.GetCompletionsAsync(
+            [new WireMessage { Role = ChatMessageRole.User, Content = "hi" }], [], session, capture, TestContext.Current.CancellationToken));
+
+        Assert.NotNull(session.UsageLimits);
+        Assert.Equal(200, session.UsageLimits!.RateLimitLimit);
+        Assert.Equal(185, session.UsageLimits.RateLimitRemaining);
+    }
+
     [Fact]
     public async Task GetCompletionsAsync_NoStream_ObjectsUsageAndFinishReason()
     {

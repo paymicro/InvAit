@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
 
@@ -42,6 +43,12 @@ internal sealed class AfChatCompletionsClient(ConnectionProfile profile, HttpCli
 
         using var stream = await response.Content.ReadAsStreamAsync(linkedCts.Token).ConfigureAwait(false);
         using var reader = new StreamReader(stream);
+
+        // Заголовки лимитов читаются ОДИН раз, сразу после получения ответа: они описывают
+        // квоту аккаунта и приходят раньше любого чанка. Приоритет у чанка (см.
+        // ProviderUsageLimits): заголовки — запасной канал для релеев, которые шлют только их.
+        var headerLimits = ReadRateLimitHeaders(response);
+        var headersAttached = false;
 
         // Прогрессивное накопление tool_calls (легаси-парити): id/name присваиваются
         // если непустые, arguments дописываются; финальный чанк (finish_reason) даёт полный JSON.
@@ -119,7 +126,7 @@ internal sealed class AfChatCompletionsClient(ConnectionProfile profile, HttpCli
                 continue;
             }
 
-            yield return new ChatResponseUpdate(role, contents)
+            var update = new ChatResponseUpdate(role, contents)
             {
                 // MessageId = id completion'а: один id на все чанки ответа, новый — на следующий
                 // вызов модели в цикле (AfDeltaMapper детектит смену хода по MessageId).
@@ -127,6 +134,22 @@ internal sealed class AfChatCompletionsClient(ConnectionProfile profile, HttpCli
                 ModelId = chunk.Model,
                 FinishReason = finishReason
             };
+
+            // Квота: чанковые limits и заголовки едут ОДНИМ каналом (AdditionalProperties) и
+            // мержатся в маппере «последнее непустое побеждает» — поэтому заголовки вешаются на
+            // первый отданный апдейт, а не на каждый (повтор ничего не добавил бы, а объект
+            // создавался бы на каждый чанк).
+            var limits = BuildLimits(chunk.Limits, headersAttached ? null : headerLimits);
+            if (limits is not null)
+            {
+                update.AdditionalProperties = new AdditionalPropertiesDictionary
+                {
+                    [ProviderUsageLimits.AdditionalPropertiesKey] = limits
+                };
+                headersAttached = true;
+            }
+
+            yield return update;
         }
 
         // Финализация: куски без id копились под index (прогрессивные апдейты не отдавались —
@@ -204,12 +227,26 @@ internal sealed class AfChatCompletionsClient(ConnectionProfile profile, HttpCli
             }
         }
 
-        return new ChatResponse(new ChatMessage(ChatRole.Assistant, contents))
+        var chatResponse = new ChatResponse(new ChatMessage(ChatRole.Assistant, contents))
         {
             ModelId = completion.Model,
             FinishReason = MapFinishReason(choice?.FinishReason),
             Usage = completion.Usage is { } usage ? BuildUsageDetails(usage) : null
         };
+
+        // Тот же канал квоты, что и в стриме: чанковые limits (здесь — поле всего ответа) плюс
+        // заголовки. Оба канала едут одним объектом — приоритет между ними решает UI
+        // (UsageIndicatorBuilder.BuildLimits), а не транспорт.
+        var limits = BuildLimits(completion.Limits, ReadRateLimitHeaders(response));
+        if (limits is not null)
+        {
+            chatResponse.AdditionalProperties = new AdditionalPropertiesDictionary
+            {
+                [ProviderUsageLimits.AdditionalPropertiesKey] = limits
+            };
+        }
+
+        return chatResponse;
     }
 
     public object? GetService(Type serviceType, object? serviceKey) =>
@@ -620,8 +657,86 @@ internal sealed class AfChatCompletionsClient(ConnectionProfile profile, HttpCli
         InputTokenCount = usage.PromptTokens,
         OutputTokenCount = usage.CompletionTokens,
         TotalTokenCount = usage.TotalTokens,
-        ReasoningTokenCount = usage.CompletionTokensDetails?.ReasoningTokens
+        ReasoningTokenCount = usage.CompletionTokensDetails?.ReasoningTokens,
+        // Стандартный слот MEAI для prompt_tokens_details.cached_tokens: маппер читает его
+        // оттуда же, откуда reasoning, — второго канала для «сколько промпта попало в кэш» нет.
+        CachedInputTokenCount = usage.PromptTokensDetails?.CachedTokens
     };
+
+    /// <summary>
+    /// Собирает квоту из двух каналов: структурированные <c>limits</c> чанка и заголовки
+    /// <c>x-ratelimit-*</c>. Возвращает null, когда не сказал ни один из них — тогда апдейт
+    /// вообще не несёт AdditionalProperties (лишний объект на каждый чанк стрима).
+    /// <para>
+    /// Заголовки передаются только для ПЕРВОГО отданного апдейта (см. headersAttached в
+    /// стриме): квота — свойство аккаунта, а не чанка, и повтор одного и того же значения
+    /// на каждом чанке только создавал бы мусор.
+    /// </para>
+    /// </summary>
+    private static ProviderUsageLimits? BuildLimits(IReadOnlyList<ChunkLimit>? chunkLimits, ProviderUsageLimits? headers)
+    {
+        // Ранний выход: провайдер, не сказавший ничего, не должен стоить двух аллокаций
+        // на КАЖДЫЙ чанк стрима (их сотни).
+        if (chunkLimits is not { Count: > 0 } && headers is null)
+            return null;
+
+        var limits = new List<UsageLimit>();
+        if (chunkLimits is { Count: > 0 })
+        {
+            foreach (var limit in chunkLimits)
+            {
+                if (string.IsNullOrWhiteSpace(limit.Type))
+                    continue;
+
+                limits.Add(new UsageLimit
+                {
+                    Type = limit.Type!,
+                    Allowed = limit.Allowed ?? true,
+                    Limit = limit.Limit ?? 0,
+                    Used = limit.Used ?? 0
+                });
+            }
+        }
+
+        var result = new ProviderUsageLimits
+        {
+            Limits = limits,
+            RateLimitRemaining = headers?.RateLimitRemaining,
+            RateLimitLimit = headers?.RateLimitLimit
+        };
+
+        return result.IsEmpty ? null : result;
+    }
+
+    /// <summary>
+    /// <c>x-ratelimit-remaining</c> / <c>x-ratelimit-limit</c> ответа. Нечисловое или
+    /// отсутствующее значение — null: заголовок приходит от релея и может быть чем угодно,
+    /// а «0 из 0» нарисовало бы полный лимит там, где лимита нет.
+    /// </summary>
+    private static ProviderUsageLimits? ReadRateLimitHeaders(HttpResponseMessage response)
+    {
+        var remaining = ReadLongHeader(response, "x-ratelimit-remaining");
+        var limit = ReadLongHeader(response, "x-ratelimit-limit");
+
+        if (remaining is null && limit is null)
+            return null;
+
+        return new ProviderUsageLimits { RateLimitRemaining = remaining, RateLimitLimit = limit };
+    }
+
+    private static long? ReadLongHeader(HttpResponseMessage response, string name)
+    {
+        if (!response.Headers.TryGetValues(name, out var values))
+            return null;
+
+        foreach (var value in values)
+        {
+            if (long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+                return parsed;
+        }
+
+        return null;
+    }
 
     // Wire-модели SSE-чанков и финального ответа (легаси-парсер). snake_case ключи — через
     // JsonPropertyName, остальные совпадают case-insensitively (JsonUtils.Deserialize).
@@ -635,9 +750,33 @@ internal sealed class AfChatCompletionsClient(ConnectionProfile profile, HttpCli
 
         public ChunkUsage? Usage { get; set; }
 
+        // Квота аккаунта (релей-расширение): [{type, allowed, limit, used}].
+        [JsonPropertyName("limits")]
+        public List<ChunkLimit>? Limits { get; set; }
+
         // Error nested in an otherwise normal chunk (some relays): string or {message}.
         [JsonPropertyName("error")]
         public JsonElement? Error { get; set; }
+    }
+
+    /// <summary>
+    /// Один элемент <c>limits</c>. Все поля, кроме <c>type</c>, nullable: релей вправе прислать
+    /// неполный объект, и подставленный ноль вместо отсутствующего лимита показал бы 0%
+    /// там, где лимит неизвестен.
+    /// </summary>
+    private sealed class ChunkLimit
+    {
+        [JsonPropertyName("type")]
+        public string? Type { get; set; }
+
+        [JsonPropertyName("allowed")]
+        public bool? Allowed { get; set; }
+
+        [JsonPropertyName("limit")]
+        public long? Limit { get; set; }
+
+        [JsonPropertyName("used")]
+        public long? Used { get; set; }
     }
 
     private sealed class ChunkChoice
@@ -695,12 +834,21 @@ internal sealed class AfChatCompletionsClient(ConnectionProfile profile, HttpCli
 
         [JsonPropertyName("completion_tokens_details")]
         public ChunkTokensDetails? CompletionTokensDetails { get; set; }
+
+        [JsonPropertyName("prompt_tokens_details")]
+        public ChunkPromptTokensDetails? PromptTokensDetails { get; set; }
     }
 
     private sealed class ChunkTokensDetails
     {
         [JsonPropertyName("reasoning_tokens")]
         public long? ReasoningTokens { get; set; }
+    }
+
+    private sealed class ChunkPromptTokensDetails
+    {
+        [JsonPropertyName("cached_tokens")]
+        public long? CachedTokens { get; set; }
     }
 
     private sealed class CompletionPayload
@@ -712,6 +860,9 @@ internal sealed class AfChatCompletionsClient(ConnectionProfile profile, HttpCli
         public List<CompletionChoice>? Choices { get; set; }
 
         public ChunkUsage? Usage { get; set; }
+
+        [JsonPropertyName("limits")]
+        public List<ChunkLimit>? Limits { get; set; }
     }
 
     private sealed class CompletionChoice

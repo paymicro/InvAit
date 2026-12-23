@@ -173,7 +173,7 @@ public class AiChatErrorNoteTests : AiChatTestsBase
         var lines = note.Content.Split('\n');
         Assert.Equal(3, lines.Length);
         Assert.Contains("Request timed out after 100s", lines[0]);
-        Assert.Contains(string.Format(SharedResource.RetryNoteFormat, 1, 2, 2), lines[1]);
+        Assert.Contains(string.Format(SharedResource.RetryNoteFormat, 1, 2, ClockText.Format(2_000)), lines[1]);
         Assert.Contains("Request timed out after 100s", lines[2]);
     }
 }

@@ -50,31 +50,17 @@
             @if (SubAgent.IsRetrying)
             {
                 <RadzenBadge BadgeStyle="BadgeStyle.Warning" Variant="Variant.Text">
-                    <i class="fa-solid fa-rotate-right fa-spin"></i> @SharedResource.RetryIn @SubAgent.RetryCountdown... (@SubAgent.RetryAttempt / @SubAgent.MaxRetryAttempts)
+                    <i class="fa-solid fa-rotate-right fa-spin"></i> @SharedResource.RetryIn @ClockText.Format(SubAgent.RetryCountdown * 1000.0, roundUp: true) (@SubAgent.RetryAttempt / @SubAgent.MaxRetryAttempts)
                 </RadzenBadge>
             }
-            @if (SubAgent.TotalTokens > 0 || SubAgent.TokenBudget > 0)
-            {
-                <RadzenBadge BadgeStyle="BadgeStyle.Light" Variant="Variant.Text"
-                             title="@(SubAgent.TokenBudget > 0 ? SharedResource.MaxTokensPerSubAgent : SharedResource.ContextWindow)">
-                    <i class="fa-solid fa-microchip"></i> @TokenText
-                </RadzenBadge>
-            }
-            @if (SubAgent.IterationLimit > 0)
-            {
-                <RadzenBadge BadgeStyle="BadgeStyle.Light" Variant="Variant.Text" title="@SharedResource.MaxIterationsPerSubAgent">
-                    <i class="fa-solid fa-repeat"></i> @SubAgent.IterationsUsed/@SubAgent.IterationLimit
-                </RadzenBadge>
-            }
+            @* The usage strip replaces the token, iteration and tool-call badges: the same numbers
+               as icon + circular gauge, in one compact line, and the thresholds colour them. The
+               badges that stay are the ones the strip cannot express — status, retry, elapsed
+               time (a live ticker) and compression. *@
+            <UsageIndicators SubAgent="@SubAgent" />
             @if (SubAgent.TimeLimitSeconds > 0)
             {
                 <SubAgentTimeBadge SubAgent="@SubAgent" />
-            }
-            @if (SubAgent.ToolCallsUsed > 0)
-            {
-                <RadzenBadge BadgeStyle="BadgeStyle.Light" Variant="Variant.Text" title="@SharedResource.ToolCalls">
-                    <i class="fa-solid fa-wrench"></i> @SubAgent.ToolCallsUsed
-                </RadzenBadge>
             }
             @if (SubAgent.IsCompressing)
             {
@@ -259,11 +245,6 @@
         ? SubAgent.Task![..80] + "..."
         : (SubAgent.Task ?? string.Empty);
 
-    /// <summary>Tokens spent, against the budget when one is set.</summary>
-    private string TokenText => SubAgent.TokenBudget > 0
-        ? $"{SubAgent.TotalTokens}/{SubAgent.TokenBudget}"
-        : $"{SubAgent.TotalTokens}";
-
     /// <summary>
     /// The stop line, in the user's language and with the numbers of THIS run. The delegating agent
     /// reads its own English sentence for the same event (<see cref="SubAgentStopReport"/>): one
@@ -289,7 +270,6 @@
     private int _oldRetryCountdown;
     private bool _oldIsCompressing;
     private int _oldIterationsUsed;
-    private int _oldToolCallsUsed;
     private int _oldTotalTokens;
     private SubAgentStopReason _oldStopReason;
     private bool _structuralChanged = true;
@@ -364,12 +344,15 @@
                                 SubAgent.IsRetrying != _oldIsRetrying ||
                                 SubAgent.RetryCountdown != _oldRetryCountdown ||
                                 SubAgent.IsCompressing != _oldIsCompressing ||
-                                // The header BADGES: limit counters and the stop line change without
-                                // a new message, a new status or a token going through a message -
-                                // a turn boundary only bumps Revision. Leaving them out of the
-                                // verdict froze them until the next unrelated token arrived.
+                                // The STOP LINE reads these two, and it changes without a new
+                                // message, a new status or a token going through a message - a turn
+                                // boundary only bumps Revision. Leaving them out of the verdict
+                                // froze the line until the next unrelated token arrived.
+                                //
+                                // ToolCallsUsed is NOT here: the usage strip renders it and
+                                // subscribes to StateChanged itself, so this view has nothing to
+                                // repaint for it.
                                 SubAgent.IterationsUsed != _oldIterationsUsed ||
-                                SubAgent.ToolCallsUsed != _oldToolCallsUsed ||
                                 SubAgent.TotalTokens != _oldTotalTokens ||
                                 SubAgent.StopReason != _oldStopReason;
         if (structuralChanged)
@@ -413,7 +396,6 @@
         _oldRetryCountdown = SubAgent.RetryCountdown;
         _oldIsCompressing = SubAgent.IsCompressing;
         _oldIterationsUsed = SubAgent.IterationsUsed;
-        _oldToolCallsUsed = SubAgent.ToolCallsUsed;
         _oldTotalTokens = SubAgent.TotalTokens;
         _oldStopReason = SubAgent.StopReason;
         _structuralChanged = false;

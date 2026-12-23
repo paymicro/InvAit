@@ -212,7 +212,7 @@ public class VscodeResponseBridge
     }
 
     [JSInvokable]
-    public void ReceiveHeaders(int statusCode, string statusText)
+    public void ReceiveHeaders(int statusCode, string statusText, Dictionary<string, string>? headers = null)
     {
         _stream = new ChunkedStream();
         DynamicEnvironmentHttpMessageHandler.ActiveStreams[_requestId] = _stream;
@@ -223,8 +223,39 @@ public class VscodeResponseBridge
             Content = new StreamContent(_stream)
         };
 
+        // Заголовки ОТВЕТА — канал квоты провайдера: UsageIndicators читает из них
+        // x-ratelimit-limit / x-ratelimit-remaining. Без проброса этот канал в VS Code мёртв
+        // (чанковый limits[] работает, поэтому потеря была бы невидимой).
+        //
+        // Hop-by-hop и описатели тела НЕ переносятся: тело здесь — StreamContent над
+        // ChunkedStream, а не те байты, которые прислал апстрим. Оставленный content-encoding
+        // заставил бы HttpClient декомпрессить уже распакованный текст, а content-length
+        // разошёлся бы с реально отданным объёмом.
+        if (headers is not null)
+        {
+            foreach (var header in headers)
+            {
+                if (IsHopByHopOrBodyHeader(header.Key))
+                    continue;
+
+                if (!response.Headers.TryAddWithoutValidation(header.Key, header.Value))
+                    response.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
+            }
+        }
+
         _tcs.SetResult(response);
     }
+
+    /// <summary>
+    /// Заголовки, которые нельзя переносить на пересобранный ответ: соединение-специфичные
+    /// (RFC 7230 §6.1) и описатели тела.
+    /// </summary>
+    private static bool IsHopByHopOrBodyHeader(string name) =>
+        name.Equals("transfer-encoding", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("connection", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("keep-alive", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("content-length", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("content-encoding", StringComparison.OrdinalIgnoreCase);
 
     [JSInvokable]
     public void ReceiveChunk(string chunkText)

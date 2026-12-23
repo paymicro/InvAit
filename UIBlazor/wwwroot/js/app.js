@@ -451,7 +451,9 @@ window.vscodeInterop = {
         if (!dotNetRef) return;
 
         if (msg.type === 'headers') {
-            dotNetRef.invokeMethodAsync('ReceiveHeaders', msg.statusCode, msg.statusText || '');
+            // Response headers travel with the status: the usage strip reads the
+            // x-ratelimit-* pair from them (see VscodeResponseBridge.ReceiveHeaders).
+            dotNetRef.invokeMethodAsync('ReceiveHeaders', msg.statusCode, msg.statusText || '', msg.headers || null);
         }
         else if (msg.type === 'chunk') {
             dotNetRef.invokeMethodAsync('ReceiveChunk', msg.chunk);

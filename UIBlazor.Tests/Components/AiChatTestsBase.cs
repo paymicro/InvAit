@@ -196,7 +196,8 @@ public abstract class AiChatTestsBase : BunitContext
     {
         private readonly RetryHandler _delays = new();
 
-        public int GetRetryDelay(int attempt) => _delays.GetRetryDelay(attempt);
+        public int GetRetryDelay(int attempt, int? statusCode = null)
+            => _delays.GetRetryDelay(attempt, statusCode);
 
         public Task WaitForRetryAsync(int delaySeconds, Action<int> onCountdownUpdate,
             CancellationToken cancellationToken)

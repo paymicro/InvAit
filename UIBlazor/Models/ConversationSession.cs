@@ -52,6 +52,74 @@ public class ConversationSession : BaseOptions
     public int TotalTokens { get; set => SetIfChanged(ref field, Math.Clamp(value, 0, int.MaxValue)); } = 0;
 
     /// <summary>
+    /// Provider quota state of the LAST response that reported one (the <c>limits</c> array of
+    /// the final chunk and/or the <c>x-ratelimit-*</c> headers).
+    /// <para>
+    /// NOT persisted: a quota window lives for minutes, so a value restored from a session file
+    /// would describe a limit that expired days ago — a lie in the one place the user looks to
+    /// decide whether to keep working. A fresh session starts empty and the first response fills
+    /// it in.
+    /// </para>
+    /// <para>
+    /// Per-response: a turn that reports no quota REMOVES the
+    /// value (<c>AfDeltaMapper.FinalizeLimits</c>), so a provider that stopped sending limits
+    /// cannot leave the previous response's numbers on screen forever. The merge is WITHIN one
+    /// response — a chunk without limits must not blank what the same response reported a moment
+    /// ago.
+    /// </para>
+    /// </summary>
+    [JsonIgnore]
+    public ProviderUsageLimits? UsageLimits { get; set => SetIfChanged(ref field, value); }
+
+    /// <summary>
+    /// Prompt-cache hit ACCUMULATED over the session
+    /// (<c>prompt_tokens_details.cached_tokens</c> summed over every response that reported it).
+    /// <para>
+    /// Unlike <see cref="UsageLimits"/> this is NOT per-response: the transport ADDS each
+    /// response's report to the running total (<c>AfDeltaMapper.FinalizePromptCache</c>), and a
+    /// response that reports usage without <c>cached_tokens</c> leaves the total untouched. Null
+    /// until the first response reports one.
+    /// </para>
+    /// <para>
+    /// NOT persisted, like the quota: the session file is a transcript, and a total restored from
+    /// it would describe work the current run did not do. A fresh session starts empty and the
+    /// first response fills it in.
+    /// </para>
+    /// </summary>
+    [JsonIgnore]
+    public PromptCacheHit? PromptCache { get; set => SetIfChanged(ref field, value); }
+
+    /// <summary>
+    /// Number of tool calls in the history: the "how many tools did this session use" figure
+    /// of the header indicators.
+    /// <para>
+    /// Counts every call the model REQUESTED, including a rejected or denied one — that is what
+    /// the transcript shows, so the number agrees with what the user can count by eye. It is NOT
+    /// the sub-agent rule (<c>SubAgentMessage.ToolCallsUsed</c> counts only calls that actually
+    /// ran): that one is a budget, and a budget must not charge for work that never happened.
+    /// </para>
+    /// <para>
+    /// Walks the messages UNDER the lock and without taking a snapshot: the header re-renders on
+    /// every streamed delta, and a copy of a 500-message list per frame is exactly the cost the
+    /// windowed transcript was built to remove. The walk itself allocates nothing.
+    /// </para>
+    /// </summary>
+    public int CountToolCalls()
+    {
+        lock (_messagesLock)
+        {
+            var count = 0;
+            foreach (var message in Messages)
+            {
+                if (message?.ToolCalls is { Count: > 0 } calls)
+                    count += calls.Count;
+            }
+
+            return count;
+        }
+    }
+
+    /// <summary>
     /// Gets or sets the current application mode for this session.
     /// </summary>
     public AppMode Mode
@@ -349,6 +417,21 @@ public class ConversationSession : BaseOptions
     {
         lock (_messagesLock)
             return Messages.LastOrDefault(predicate);
+    }
+
+    /// <summary>
+    /// Tool calls of the TRAILING message, or 0 when the history is empty.
+    /// <para>
+    /// O(1) on purpose: the header usage strip calls this from <c>HasChanges</c>, which runs on
+    /// EVERY streamed delta, and <see cref="GetLastOrDefaultMessage"/> with a constant predicate
+    /// is a full walk of the list from the start (<c>Enumerable.LastOrDefault</c>). Reading the
+    /// last element is the whole point of the cache that uses this value as its key.
+    /// </para>
+    /// </summary>
+    public int GetLastMessageToolCallCount()
+    {
+        lock (_messagesLock)
+            return Messages.Count > 0 ? Messages[^1]?.ToolCalls?.Count ?? 0 : 0;
     }
 
     /// <summary>

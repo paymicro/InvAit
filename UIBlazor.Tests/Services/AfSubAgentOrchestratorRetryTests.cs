@@ -41,7 +41,7 @@ public class AfSubAgentOrchestratorRetryTests
 
         _commonSettings.SetupGet(s => s.Current).Returns(new CommonOptions { MaxRetries = 3 });
 
-        _retryHandler.Setup(r => r.GetRetryDelay(It.IsAny<int>())).Returns(0);
+        _retryHandler.Setup(r => r.GetRetryDelay(It.IsAny<int>(), It.IsAny<int?>())).Returns(0);
         _retryHandler
             .Setup(r => r.WaitForRetryAsync(It.IsAny<int>(), It.IsAny<Action<int>>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
@@ -83,8 +83,8 @@ public class AfSubAgentOrchestratorRetryTests
         Assert.Equal(3, chatService.Calls);
 
         // The retry handler was consulted for each failed attempt.
-        _retryHandler.Verify(r => r.GetRetryDelay(1), Times.Once);
-        _retryHandler.Verify(r => r.GetRetryDelay(2), Times.Once);
+        _retryHandler.Verify(r => r.GetRetryDelay(1, It.IsAny<int?>()), Times.Once);
+        _retryHandler.Verify(r => r.GetRetryDelay(2, It.IsAny<int?>()), Times.Once);
         _retryHandler.Verify(
             r => r.WaitForRetryAsync(It.IsAny<int>(), It.IsAny<Action<int>>(), It.IsAny<CancellationToken>()),
             Times.Exactly(2));
@@ -172,8 +172,8 @@ public class AfSubAgentOrchestratorRetryTests
         Assert.Equal(3, chatService.Calls);
 
         // The same backoff protocol as a failed attempt: badge armed, handler consulted.
-        _retryHandler.Verify(r => r.GetRetryDelay(1), Times.Once);
-        _retryHandler.Verify(r => r.GetRetryDelay(2), Times.Once);
+        _retryHandler.Verify(r => r.GetRetryDelay(1, It.IsAny<int?>()), Times.Once);
+        _retryHandler.Verify(r => r.GetRetryDelay(2, It.IsAny<int?>()), Times.Once);
         _retryHandler.Verify(
             r => r.WaitForRetryAsync(It.IsAny<int>(), It.IsAny<Action<int>>(), It.IsAny<CancellationToken>()),
             Times.Exactly(2));
@@ -217,9 +217,9 @@ public class AfSubAgentOrchestratorRetryTests
         // MaxRetries = 3 means three CALLS: the last allowed attempt reports the outcome, a fourth
         // call would be one over budget.
         Assert.Equal(3, chatService.Calls);
-        _retryHandler.Verify(r => r.GetRetryDelay(1), Times.Once);
-        _retryHandler.Verify(r => r.GetRetryDelay(2), Times.Once);
-        _retryHandler.Verify(r => r.GetRetryDelay(3), Times.Never);
+        _retryHandler.Verify(r => r.GetRetryDelay(1, It.IsAny<int?>()), Times.Once);
+        _retryHandler.Verify(r => r.GetRetryDelay(2, It.IsAny<int?>()), Times.Once);
+        _retryHandler.Verify(r => r.GetRetryDelay(3, It.IsAny<int?>()), Times.Never);
         _retryHandler.Verify(
             r => r.WaitForRetryAsync(It.IsAny<int>(), It.IsAny<Action<int>>(), It.IsAny<CancellationToken>()),
             Times.Exactly(2));
@@ -281,5 +281,24 @@ public class AfSubAgentOrchestratorRetryTests
         var branch = Assert.Single(toolCall.SubAgents!);
         Assert.Equal(SubAgentStatus.Failed, branch.Status);
         Assert.False(result.Success);
+    }
+
+    /// <summary>
+    /// The branch passes the HTTP status into the delay decision, so a 429 gets the minute
+    /// schedule instead of the 2/5/10/20 s table. Without the status a rate-limited endpoint
+    /// would be hit three times inside the window that is refusing.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_RateLimited429_PassesTheStatusToTheDelayDecision()
+    {
+        using var chatService = ScriptedChatService.Create(
+            Turns.HttpStatus(429, "HttpCode: 429 | slow down"));
+        var orchestrator = CreateOrchestrator(chatService.Service);
+        var toolCall = CreateToolCall();
+
+        await orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
+
+        _retryHandler.Verify(r => r.GetRetryDelay(1, 429), Times.Once);
+        _retryHandler.Verify(r => r.GetRetryDelay(2, 429), Times.Once);
     }
 }

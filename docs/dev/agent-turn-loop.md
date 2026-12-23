@@ -302,13 +302,28 @@ used to be PREPENDED to the answer, which the tail-keeping truncation threw away
 run (`(Tool batch failed: …)`, `(No output after N attempt(s).)`) travel with the reason on every
 exit path, so a cut-short branch keeps its diagnostics.
 
-**The header shows current/max; a counter with no configured maximum is a bare count.** Iterations
-(`3/50`), tokens (`1234/10000`) and tool calls (`12`) are text badges, the clock is
-`SubAgentTimeBadge` (`0:45/5:00`). Iterations and the clock exist only when their limit does — `3/0`
-reads as a limit that is already blown. The token badge is the exception: it appears as soon as tokens
-are spent — or a budget is configured, which shows `0/10000` before the first turn — and it simply
-drops the denominator when no budget is set, because the size of the context this branch carries is
-worth showing on its own.
+**The header shows current/max as a usage strip.** Iterations, tokens and tool calls are gauges of
+`UsageIndicators` (the same component the chat header uses, pointed at the branch through its
+`SubAgent` parameter): icon + circular gauge per number, the figures in the tooltip, and the
+thresholds of `UsageIndicatorBuilder` colour them. The clock stays a badge — it is a live ticker,
+not a ratio — and so do status, retry and compression, which the strip cannot express.
+
+A gauge exists only when its limit does: `MaxIterationsPerSubAgent = 0` means unlimited, and `3/0`
+reads as a limit that is already blown. The token gauge is the exception: it appears as soon as
+tokens are spent — or a budget is configured, which shows `0 / 10000` before the first turn — and
+without a budget it falls back to the profile's context window, because the size of the context
+this branch carries is worth showing on its own. A configured budget REPLACES the context window
+rather than joining it: the same numerator against a tighter denominator, and two gauges for one
+number would disagree the moment one of them lagged.
+
+The branch's provider quota and prompt-cache hit come from the session that mirrors its history
+(`SubAgentMessage.Session`): the transport writes them into the session it streams into, and a
+branch streams into its OWN session, so the main chat's quota is never shown on a branch. The cache
+hit is a running total of that branch's own turns — it accumulates there exactly as it does in the
+main chat. The strip
+listens to the branch's `StateChanged` and NOT to `ChatService.SessionChanged` — the main agent
+keeps streaming while branches run, and a subscription kept there would fire on every token of a
+strip that cannot change.
 
 `ToolCallsUsed` counts WORK: a call counts when its execution clock was stamped, so a rejected
 approval and a tool that is not allowed in this mode — both of which produce a result — are not
@@ -322,8 +337,9 @@ least of all).
 
 **The counters are part of `SubAgentView.HasChanges`.** A turn boundary bumps `Revision` and nothing
 else — no new message, no status change, no token through a message — so leaving them out of the
-structural verdict froze the badge at its first value (see the change-detection rules in
-[render-performance.md](render-performance.md)).
+structural verdict froze the header at its first value (see the change-detection rules in
+[render-performance.md](render-performance.md)). The strip has its own snapshot gate on top of
+that: it rebuilds only when one of the numbers it shows moved.
 
 ## Post-execution UI side effects
 

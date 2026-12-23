@@ -25,6 +25,9 @@ namespace UIBlazor.Services;
 /// the first token of ANY kind, so reasoning tokens are covered by the time they actually took.
 /// A numerator that includes reasoning with a denominator measured over the answer alone (or the
 /// other way round) produces a speed that belongs to no real process.</item>
+/// <item><b>CachePercent</b> — the prompt-cache share of THIS turn's request, or null when the
+/// provider reported no <c>cached_tokens</c>. Per message, not per session: the session keeps its
+/// own running total (<see cref="ConversationSession.PromptCache"/>).</item>
 /// </list>
 /// <para>
 /// The floor below exists only to keep the division finite when the whole generation arrives in one
@@ -61,6 +64,16 @@ public static class MessageTimingsCalculator
         timings.Total = TimeSpan.FromMilliseconds(total);
         timings.FirstToken = TimeSpan.FromMilliseconds(firstToken);
         timings.TokensInSec = (float)(capture.CompletionTokens / GenerationWindowSeconds(total, firstToken));
+
+        // Кэш — ПОСЛЕДНЕЕ значение хода, а не накопленное: у сессии своя сумма
+        // (ConversationSession.PromptCache), а здесь процент ОДНОГО запроса. Capture.PromptCache
+        // — staging-слот хода (его перезаписывает каждый usage-отчёт, см.
+        // AfUsageHelpers.CaptureUsage), поэтому последнее значение побеждает само.
+        //
+        // null — провайдер не сообщил cached_tokens: Apply зовётся и на каждом дельте, и в
+        // finally, так что отсутствие отчёта в этом ходу честно стирает прошлое значение
+        // (перегенерация сообщения не должна оставить чужой процент).
+        timings.CachePercent = capture.PromptCache?.Percent;
     }
 
     /// <summary>

@@ -311,7 +311,10 @@ public class ChatService(
     }
 
     private static void CalcTimings(VisualChatMessage message, Stopwatch sw, double firstTokenMs, CompletionsResult completionsResult)
-        => MessageTimingsCalculator.Apply(message.Timings, completionsResult, sw.ElapsedMilliseconds, firstTokenMs);
+        => MessageTimingsCalculator.Apply(
+            // ??= — не только для CS8604: свойство nullable, и без него Apply мог бы получить null.
+            message.Timings ??= new MessageTimings { Tokens = 0 },
+            completionsResult, sw.ElapsedMilliseconds, firstTokenMs);
 
 
     /// <summary>
@@ -342,13 +345,33 @@ public class ChatService(
         // Получаем сжатый текст от LLM (compression runs WITHOUT tools - single-shot adapter)
         var contentSb = new StringBuilder();
         resultCapture.Reset();
-        await foreach (var chatDelta in CompressionGateway.GetCompletionsAsync(Messages, null, targetSession, resultCapture, cancellationToken))
+
+        // Квота — свойство ОТВЕТА чата, а кэш — накопитель по сессии; служебный запрос
+        // суммаризации не должен портить ни то, ни другое: он стримит в ту же сессию (иначе
+        // некуда писать TotalTokens), а FinalizeLimits в конце его хода обнулил бы квоту,
+        // если суммаризатор о ней не сообщил. Без этого индикаторы квоты исчезали бы после
+        // каждого сжатия.
+        //
+        // Кэш — НАКОПИТЕЛЬ по сессии, и суммаризация не должна его увеличивать: её промпт —
+        // служебный, а не тот, о котором спрашивает пользователь. Возврат сохранённого значения
+        // откатывает и приращение, которое FinalizePromptCache успел сделать по её ходу.
+        var savedLimits = targetSession.UsageLimits;
+        var savedCache = targetSession.PromptCache;
+        try
         {
-            if (chatDelta.Content is not null)
+            await foreach (var chatDelta in CompressionGateway.GetCompletionsAsync(Messages, null, targetSession, resultCapture, cancellationToken))
             {
-                contentSb.Append(chatDelta.Content);
+                if (chatDelta.Content is not null)
+                {
+                    contentSb.Append(chatDelta.Content);
+                }
+                yield return chatDelta;
             }
-            yield return chatDelta;
+        }
+        finally
+        {
+            targetSession.UsageLimits = savedLimits;
+            targetSession.PromptCache = savedCache;
         }
 
         if (cancellationToken.IsCancellationRequested)

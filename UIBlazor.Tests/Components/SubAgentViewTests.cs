@@ -20,6 +20,21 @@ public class SubAgentViewTests : BunitContext
         JSInterop.SetupVoid("scrollSubAgentToBottom", _ => true);
         JSInterop.SetupVoid("focusSubAgentInput", _ => true);
 
+        // The header renders the usage strip, which reads the active profile (compression threshold
+        // and context window) and — in chat mode — the main session. A branch never touches the
+        // session, but the component injects it unconditionally, so both services must exist.
+        var profileManager = new Mock<IProfileManager>();
+        profileManager.Setup(x => x.ActiveProfile).Returns(new ConnectionProfile
+        {
+            TokensToCompress = 0,
+            ContextWindow = 100_000
+        });
+        Services.AddSingleton(profileManager.Object);
+
+        var chatService = new Mock<IChatService>();
+        chatService.Setup(x => x.Session).Returns(new ConversationSession());
+        Services.AddSingleton(chatService.Object);
+
         // Stub MarkdownBlock to avoid JS interop for markdown rendering
         ComponentFactories.AddStub<MarkdownBlock>(parameters => builder =>
         {
@@ -273,8 +288,10 @@ public class SubAgentViewTests : BunitContext
         var cut = Render<SubAgentView>(parameters => parameters
             .Add(p => p.SubAgent, subAgent));
 
-        // Assert
-        Assert.Contains("1500", cut.Markup);
+        // Assert - the number lives in the strip's tooltip now, not in a badge
+        var item = cut.FindAll(".usage-item")
+            .Single(i => i.GetAttribute("title")!.StartsWith(SharedResource.ContextWindow));
+        Assert.Contains(1500.ToString("N0"), item.GetAttribute("title"));
     }
 
     [Fact]
@@ -287,10 +304,11 @@ public class SubAgentViewTests : BunitContext
         var cut = Render<SubAgentView>(parameters => parameters
             .Add(p => p.SubAgent, subAgent));
 
-        // Assert - token badge should not be present
-        // The token badge has title="Tokens" attribute
-        var tokenBadges = cut.FindAll("[title='Tokens']");
-        Assert.Empty(tokenBadges);
+        // Assert - the strip still shows the context position (0 of the window), but no badge
+        // claims a token count of its own
+        var item = cut.FindAll(".usage-item")
+            .Single(i => i.GetAttribute("title")!.StartsWith(SharedResource.ContextWindow));
+        Assert.Contains("(0%)", item.GetAttribute("title"));
     }
 
     #endregion
@@ -298,7 +316,7 @@ public class SubAgentViewTests : BunitContext
     #region Limit badges and the stop line
 
     /// <summary>
-    /// A badge exists only when the LIMIT exists: MaxIterationsPerSubAgent = 0 means unlimited, and
+    /// A gauge exists only when the LIMIT exists: MaxIterationsPerSubAgent = 0 means unlimited, and
     /// "3/0" would read as a limit that is already blown.
     /// </summary>
     [Fact]
@@ -310,7 +328,8 @@ public class SubAgentViewTests : BunitContext
 
         var cut = Render<SubAgentView>(parameters => parameters.Add(p => p.SubAgent, subAgent));
 
-        Assert.Empty(cut.FindAll($"[title='{SharedResource.MaxIterationsPerSubAgent}']"));
+        Assert.DoesNotContain(cut.FindAll(".usage-item"),
+            i => i.GetAttribute("title")!.Contains(SharedResource.MaxIterationsPerSubAgent));
     }
 
     [Fact]
@@ -322,8 +341,9 @@ public class SubAgentViewTests : BunitContext
 
         var cut = Render<SubAgentView>(parameters => parameters.Add(p => p.SubAgent, subAgent));
 
-        var badge = Assert.Single(cut.FindAll($"[title='{SharedResource.MaxIterationsPerSubAgent}']"));
-        Assert.Contains("3/50", badge.TextContent);
+        var item = Assert.Single(cut.FindAll(".usage-item"),
+            i => i.GetAttribute("title")!.StartsWith(SharedResource.MaxIterationsPerSubAgent));
+        Assert.Contains("3 / 50", item.GetAttribute("title"));
     }
 
     [Fact]
@@ -331,17 +351,17 @@ public class SubAgentViewTests : BunitContext
     {
         // The two states answer DIFFERENT questions and are labelled differently on purpose: without a
         // budget the number is the context position, with one it is spent-of-limit. The tooltip is what
-        // carries that difference, so each state is asserted through its OWN title — pinning both
-        // against one key made the unbudgeted half unreachable and left this test permanently red.
+        // carries that difference, so each state is asserted through its OWN title.
         var unbudgeted = CreateSubAgent(SubAgentStatus.Running, totalTokens: 1234);
         var plain = Render<SubAgentView>(parameters => parameters.Add(p => p.SubAgent, unbudgeted));
-        Assert.Contains("1234", Assert.Single(plain.FindAll($"[title='{SharedResource.ContextWindow}']")).TextContent);
+        Assert.Contains(1234.ToString("N0"), Assert.Single(plain.FindAll(".usage-item"),
+            i => i.GetAttribute("title")!.StartsWith(SharedResource.ContextWindow)).GetAttribute("title"));
 
         var budgeted = CreateSubAgent(SubAgentStatus.Running, totalTokens: 1234);
         budgeted.TokenBudget = 10_000;
         var withBudget = Render<SubAgentView>(parameters => parameters.Add(p => p.SubAgent, budgeted));
-        Assert.Contains("1234/10000",
-            Assert.Single(withBudget.FindAll($"[title='{SharedResource.MaxTokensPerSubAgent}']")).TextContent);
+        Assert.Contains($"{1234.ToString("N0")} / {10_000.ToString("N0")}", Assert.Single(withBudget.FindAll(".usage-item"),
+            i => i.GetAttribute("title")!.StartsWith(SharedResource.MaxTokensPerSubAgent)).GetAttribute("title"));
     }
 
     /// <summary>
@@ -374,18 +394,41 @@ public class SubAgentViewTests : BunitContext
         Assert.Empty(cut.FindAll($"[title='{SharedResource.SubAgentExecutionTime}']"));
     }
 
+    /// <summary>
+    /// The retry badge shows the countdown in m:ss (ClockText), the same clock the tool timeout
+    /// badge uses. A minute-long rate-limit wait is the case that made the format matter: "60..."
+    /// is a number, "1:00" is a duration.
+    /// </summary>
+    [Fact]
+    public void ShouldRenderRetryBadge_InMss()
+    {
+        var subAgent = CreateSubAgent(SubAgentStatus.Running);
+        subAgent.IsRetrying = true;
+        subAgent.RetryCountdown = 60;
+        subAgent.RetryAttempt = 1;
+        subAgent.MaxRetryAttempts = 10;
+
+        var cut = Render<SubAgentView>(parameters => parameters.Add(p => p.SubAgent, subAgent));
+
+        var badge = Assert.Single(cut.FindAll(".rz-badge"), b => b.TextContent.Contains(SharedResource.RetryIn));
+        Assert.Contains("1:00", badge.TextContent);
+        Assert.Contains("1 / 10", badge.TextContent);
+    }
+
     [Fact]
     public void ShouldRenderToolCallBadge_OnlyWhenSomethingRan()
     {
         var idle = CreateSubAgent(SubAgentStatus.Running);
         var idleCut = Render<SubAgentView>(parameters => parameters.Add(p => p.SubAgent, idle));
-        Assert.Empty(idleCut.FindAll($"[title='{SharedResource.ToolCalls}']"));
+        Assert.DoesNotContain(idleCut.FindAll(".usage-item"),
+            i => i.GetAttribute("title")!.StartsWith(SharedResource.ToolCalls));
 
         var busy = CreateSubAgent(SubAgentStatus.Running);
         busy.ToolCallsUsed = 12;
         var busyCut = Render<SubAgentView>(parameters => parameters.Add(p => p.SubAgent, busy));
-        Assert.Equal("12",
-            Assert.Single(busyCut.FindAll($"[title='{SharedResource.ToolCalls}']")).TextContent.Trim());
+        var item = Assert.Single(busyCut.FindAll(".usage-item"),
+            i => i.GetAttribute("title")!.StartsWith(SharedResource.ToolCalls));
+        Assert.Equal("12", item.TextContent.Trim());
     }
 
     /// <summary>
@@ -420,14 +463,8 @@ public class SubAgentViewTests : BunitContext
 
     /// <summary>
     /// A counter changes at a TURN BOUNDARY: no new message, no status change, no token through a
-    /// message - only Revision. Without the counters in the structural part of HasChanges the
-    /// header keeps the old number until an unrelated token arrives, and the whole point of the
-    /// badge is to be readable while the branch is quiet.
-    /// <para>
-    /// The verdict is asserted on <c>HasChanges</c> itself, not on the markup: the throttling base
-    /// class has render paths that bypass the check, so a markup assertion passes on bUnit even
-    /// when the change detection is blind (and would prove nothing).
-    /// </para>
+    /// message - only Revision. The header must follow, and it is the usage strip inside it that
+    /// renders the counters now: it subscribes to the branch's own <c>StateChanged</c>.
     /// </summary>
     [Fact]
     public async Task CounterChange_Alone_RepaintsHeader()
@@ -437,22 +474,45 @@ public class SubAgentViewTests : BunitContext
 
         var cut = Render<SubAgentView>(parameters => parameters.Add(p => p.SubAgent, subAgent));
         await SettleAsync(cut.Instance, subAgent);
-        Assert.Contains("0/50", cut.Markup);
+        Assert.Contains("0 / 50", cut.Markup);
 
         // ONLY the counters move - no new message, no status change, no token through a message,
-        // which is exactly the turn boundary the badges report. Before the counters joined the
-        // structural verdict NOTHING repainted the header here and the badge stayed at 0/50 until
-        // an unrelated token arrived.
+        // which is exactly the turn boundary the header reports.
         subAgent.IterationsUsed = 7;
         subAgent.ToolCallsUsed = 3;
         subAgent.NotifyStateChanged();
 
         await cut.WaitForAssertionAsync(() =>
         {
-            Assert.Contains("7/50", cut.Markup);
+            Assert.Contains("7 / 50", cut.Markup);
             Assert.Equal("3",
-                Assert.Single(cut.FindAll($"[title='{SharedResource.ToolCalls}']")).TextContent.Trim());
+                Assert.Single(cut.FindAll(".usage-item"),
+                    i => i.GetAttribute("title")!.StartsWith(SharedResource.ToolCalls)).TextContent.Trim());
         });
+    }
+
+    /// <summary>
+    /// The stop line is what <see cref="SubAgentView"/> itself still renders from the counters, so
+    /// they must stay in its change check: a branch that stopped at its iteration limit shows the
+    /// numbers of the run that stopped.
+    /// </summary>
+    [Fact]
+    public async Task StopLine_ShowsTheCountersOfTheRunThatStopped()
+    {
+        var subAgent = CreateSubAgent(SubAgentStatus.Running);
+        subAgent.IterationLimit = 50;
+
+        var cut = Render<SubAgentView>(parameters => parameters.Add(p => p.SubAgent, subAgent));
+        await SettleAsync(cut.Instance, subAgent);
+
+        // The stop is stamped AFTER the last turn's counters, exactly like the orchestrator does.
+        subAgent.IterationsUsed = 50;
+        subAgent.StopReason = SubAgentStopReason.IterationLimit;
+        subAgent.NotifyStateChanged();
+
+        await cut.WaitForAssertionAsync(
+            () => Assert.Contains("50", cut.Find(".subagent-result-stop").TextContent),
+            TimeSpan.FromSeconds(5));
     }
 
     /// <summary>

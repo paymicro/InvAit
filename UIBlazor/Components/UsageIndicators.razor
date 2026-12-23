@@ -1,64 +1,334 @@
 @using System.ComponentModel
-@implements IDisposable
+@using ConversationSession = UIBlazor.Models.ConversationSession
+@inherits ThrottledComponentBase
 
-<div class="usage-indicators @CustomClass">
-    @if (ProfileManager.ActiveProfile.TokensToCompress > 0)
-    {
-        <div class="usage-item" title="@SharedResource.CompressionTokenThreshold: @(ChatService.Session?.TotalTokens ?? 0) / @ProfileManager.ActiveProfile.TokensToCompress">
-            <div class="usage-label">
-                <span>@SharedResource.CompressionTokenThreshold</span>
-                <span>@(ChatService.Session?.TotalTokens ?? 0) / @ProfileManager.ActiveProfile.TokensToCompress</span>
-            </div>
-            <div class="usage-bar-container">
-                <div class="usage-bar" style="width: @(MessageProgress)%;"></div>
-            </div>
-        </div>
-    }
-    <div class="usage-item" title="@SharedResource.ContextWindow: @ChatService.Session?.TotalTokens / @ProfileManager.ActiveProfile.ContextWindow">
-        <div class="usage-label">
-            <span>@SharedResource.ContextWindow</span>
-            <span>@(ChatService.Session?.TotalTokens ?? 0) / @ProfileManager.ActiveProfile.ContextWindow</span>
-        </div>
-        <div class="usage-bar-container">
-            <div class="usage-bar" style="width: @(TokenProgress)%;"></div>
+@* One compact line: icon + circular gauge per indicator, the numbers live in the tooltip.
+   The strip is what the header has room for; a second row would push the transcript down. *@
+@* @attributes идёт ПЕРВЫМ: при совпадении имён побеждает последний атрибут, и
+   сплат после class затёр бы собственный класс полосы. Сам class из сплата ИСКЛЮЧЁН
+   (SplatAttributes): иначе при написании Class="..." в разметке оказалось бы два
+   атрибута класса с разным регистром. *@
+@if (_items.Count > 0)
+{
+    <div @attributes="SplatAttributes" class="usage-indicators @CustomClass">
+        @* The flex row lives on an INNER element on purpose: a scoped rule on the root would be
+           `.usage-indicators[b-xxx]` (specificity 0,2,0) and would beat the shared `.hide-350`
+           (0,1,0) from app.css, so the strip would stop hiding on a narrow window. *@
+        <div class="usage-line">
+            @foreach (var item in _items)
+            {
+                @* @key: the strip changes COMPOSITION (provider quotas appear and vanish; the cache
+                   indicator appears once and then only changes its numbers), and without a key Blazor
+                   would reuse one gauge widget for a different indicator. *@
+                <div class="usage-item" title="@item.Tooltip" @key="item.Key">
+                    <i class="@item.Icon" aria-hidden="true"></i>
+                    @if (item.ShowCircle)
+                    {
+                        <RadzenProgressBarCircular Value="@item.Percent"
+                                                   Min="0"
+                                                   Max="100"
+                                                   ProgressBarStyle="@item.Style"
+                                                   Size="ProgressBarCircularSize.Small"
+                                                   ShowValue="true"
+                                                   Unit=""
+                                                   AriaLabel="@item.Tooltip" />
+                    }
+                    else
+                    {
+                        <span class="usage-value">@item.Value</span>
+                    }
+                </div>
+            }
         </div>
     </div>
-</div>
+}
 
 @code {
     [Inject] IProfileManager ProfileManager { get; set; } = null!;
     [Inject] IChatService ChatService { get; set; } = null!;
 
-    private int MessageProgress => ProfileManager.ActiveProfile.TokensToCompress > 0
-        ? Math.Min(100, ChatService.Session.TotalTokens * 100 / ProfileManager.ActiveProfile.TokensToCompress)
-        : 0;
-
-    private int TokenProgress => ProfileManager.ActiveProfile.ContextWindow > 0
-        ? Math.Min(100, ChatService.Session.TotalTokens * 100 / ProfileManager.ActiveProfile.ContextWindow)
-        : 0;
+    /// <summary>
+    /// The branch this strip reports on, or null for the MAIN chat.
+    /// <para>
+    /// One component, two owners: the numbers are the same kind (context position against a limit,
+    /// cache hit, provider quota, tool calls), only the SOURCE differs — the chat reads
+    /// <c>ChatService.Session</c>, a branch reads its own <see cref="SubAgentMessage"/> and the
+    /// session mirroring its history. A second copy of the strip would drift from this one the
+    /// first time a threshold or a tooltip changed.
+    /// </para>
+    /// </summary>
+    [Parameter] public SubAgentMessage? SubAgent { get; set; }
 
     [Parameter(CaptureUnmatchedValues = true)]
     public Dictionary<string, object>? AdditionalAttributes { get; set; }
 
-    private string CustomClass => AdditionalAttributes?.ContainsKey("class") == true
-                              ? AdditionalAttributes["class"].ToString() ?? ""
-                              : "";
+    /// <summary>
+    /// The class attribute is passed through separately: <c>@attributes</c> would emit it too,
+    /// and the strip needs its own class to survive (the caller passes <c>hide-350</c>).
+    /// <para>
+    /// The lookup is case-INSENSITIVE and null-safe: <c>CaptureUnmatchedValues</c> stores the
+    /// name as written in the markup (<c>Class="hide-350"</c> is a different key than
+    /// <c>class</c>), and a null value would throw from <c>ToString()</c> inside
+    /// <c>BuildRenderTree</c>.
+    /// </para>
+    /// </summary>
+    private string CustomClass
+    {
+        get
+        {
+            if (AdditionalAttributes is null)
+                return "";
+
+            foreach (var pair in AdditionalAttributes)
+            {
+                if (string.Equals(pair.Key, "class", StringComparison.OrdinalIgnoreCase))
+                    return pair.Value?.ToString() ?? "";
+            }
+
+            return "";
+        }
+    }
+
+    /// <summary>
+    /// <see cref="AdditionalAttributes"/> WITHOUT the class key.
+    /// <para>
+    /// The class is emitted by the explicit <c>class</c> attribute; leaving it in the splat as
+    /// well would put TWO class attributes into the markup when the caller spelled it
+    /// <c>Class=</c> — Blazor's duplicate-attribute override is by exact name, and the two
+    /// spellings differ in case.
+    /// </para>
+    /// </summary>
+    private Dictionary<string, object>? SplatAttributes
+    {
+        get
+        {
+            if (AdditionalAttributes is null)
+                return null;
+
+            Dictionary<string, object>? filtered = null;
+            foreach (var pair in AdditionalAttributes)
+            {
+                if (string.Equals(pair.Key, "class", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                filtered ??= new Dictionary<string, object>(AdditionalAttributes.Count);
+                filtered[pair.Key] = pair.Value;
+            }
+
+            return filtered;
+        }
+    }
+
+    /// <summary>
+    /// The strip, rebuilt only when the snapshot of what it SHOWS changed.
+    /// <para>
+    /// A property would rebuild it on every render, and the header re-renders on every streamed
+    /// delta (<c>TotalTokens</c> raises <c>PropertyChanged</c> per token): each rebuild allocates
+    /// a list, formats N tooltips and makes Radzen recompute N SVGs.
+    /// </para>
+    /// <para>
+    /// Rebuilt in <see cref="OnRendered"/> and NOT in <see cref="HasChanges"/>: the base class
+    /// calls <c>OnRendered</c> from <c>ShouldRender</c> only when the render is actually allowed,
+    /// and there is no await between it and <c>BuildRenderTree</c>. A rebuild inside
+    /// <c>HasChanges</c> would be lost on the throttled path — the deferred render returns true
+    /// without calling <c>HasChanges</c> again, so the tree would be built from a strip that was
+    /// assembled from an older state while the snapshot claimed the newer one.
+    /// </para>
+    /// </summary>
+    private IReadOnlyList<UsageIndicator> _items = [];
+
+    private UsageSnapshot _lastSnapshot;
+
+    /// <summary>
+    /// The owner the strip was last built for. The snapshot alone cannot carry this: two branches
+    /// may report identical numbers, and the render would then be vetoed while the DOM still shows
+    /// the previous owner.
+    /// </summary>
+    private SubAgentMessage? _lastSubAgent;
+
+    private SubAgentMessage? _subscribedSubAgent;
+    private bool _listeningToSession;
+
+    private int _cachedToolCalls;
+    private long _cachedRevision = -1;
+    private int _cachedLastCalls = -1;
+    private ConversationSession? _cachedSession;
+
+    /// <summary>
+    /// Everything the strip displays, gathered from the current owner. A change in ANY of these
+    /// must render; a change in nothing else must not.
+    /// </summary>
+    private UsageSnapshot Snapshot()
+    {
+        var profile = ProfileManager.ActiveProfile;
+
+        if (SubAgent is { } branch)
+        {
+            // The quota and the cache hit of a branch live on the session that mirrors its
+            // history: the transport writes them into the session it streams into, and the branch
+            // streams into its own. TotalTokens is taken from the SubAgentMessage instead — that
+            // is the number the badge and the stop line report, and it is synced at the turn
+            // boundary, so the strip and the stop sentence never disagree.
+            var session = branch.Session;
+
+            return new UsageSnapshot(
+                TotalTokens: branch.TotalTokens,
+                TokensToCompress: profile.TokensToCompress,
+                ContextWindow: profile.ContextWindow,
+                Limits: session?.UsageLimits,
+                Cache: session?.PromptCache,
+                ToolCalls: branch.ToolCallsUsed,
+                TokenBudget: branch.TokenBudget,
+                IterationsUsed: branch.IterationsUsed,
+                IterationLimit: branch.IterationLimit);
+        }
+
+        var chat = ChatService.Session;
+
+        return new UsageSnapshot(
+            TotalTokens: chat.TotalTokens,
+            TokensToCompress: profile.TokensToCompress,
+            ContextWindow: profile.ContextWindow,
+            Limits: chat.UsageLimits,
+            Cache: chat.PromptCache,
+            ToolCalls: ToolCallCount(chat));
+    }
+
+    protected override bool HasChanges()
+        => !ReferenceEquals(SubAgent, _lastSubAgent) || Snapshot() != _lastSnapshot;
+
+    /// <summary>
+    /// Builds the strip and snapshots what was just rendered. Called by the base class only when
+    /// the render is actually allowed, so a throttled (deferred) render keeps its pending change.
+    /// </summary>
+    protected override void OnRendered() => Refresh();
+
+    /// <summary>
+    /// Rebuilds the strip from the current state and snapshots it.
+    /// </summary>
+    private void Refresh()
+    {
+        _lastSubAgent = SubAgent;
+        _lastSnapshot = Snapshot();
+        _items = UsageIndicatorBuilder.Build(_lastSnapshot);
+    }
+
+    /// <summary>
+    /// Tool calls of the session, cached by the session INSTANCE, its
+    /// <see cref="ConversationSession.Revision"/> and the call count of the trailing message.
+    /// <para>
+    /// The header re-renders on EVERY streamed delta, so walking the whole history per frame is
+    /// exactly the cost the windowed transcript was built to remove. The cache is correct because
+    /// a tool call can only appear on the message that is being streamed — the trailing one — and
+    /// a structural change (add/remove/replace) bumps <c>Revision</c>.
+    /// </para>
+    /// <para>
+    /// The session INSTANCE is part of the key: <c>Revision</c> is a per-instance counter, so a
+    /// session loaded from a file starts at 0 again — without the reference check, switching from
+    /// a session with no tool calls to a loaded one with five would answer 0.
+    /// </para>
+    /// </summary>
+    private int ToolCallCount(ConversationSession session)
+    {
+        var lastCalls = session.GetLastMessageToolCallCount();
+
+        if (!ReferenceEquals(session, _cachedSession) ||
+            session.Revision != _cachedRevision ||
+            lastCalls != _cachedLastCalls)
+        {
+            _cachedSession = session;
+            _cachedRevision = session.Revision;
+            _cachedLastCalls = lastCalls;
+            _cachedToolCalls = session.CountToolCalls();
+        }
+
+        return _cachedToolCalls;
+    }
 
     protected override async Task OnInitializedAsync()
     {
+        // The FIRST render never calls ShouldRender (ComponentBase short-circuits on
+        // _hasNeverRendered), so the strip has to be built here or the header would show an
+        // empty div until the first session event.
+        Refresh();
+
         await base.OnInitializedAsync();
-        ChatService.SessionChanged += HandlePropertyChanged;
         ProfileManager.PropertyChanged += HandlePropertyChanged;
+        UpdateSessionSubscription();
     }
+
+    protected override void OnParametersSet()
+    {
+        base.OnParametersSet();
+
+        if (!ReferenceEquals(_subscribedSubAgent, SubAgent))
+        {
+            _subscribedSubAgent?.StateChanged -= HandleSubAgentStateChanged;
+            _subscribedSubAgent = SubAgent;
+            SubAgent?.StateChanged += HandleSubAgentStateChanged;
+        }
+
+        UpdateSessionSubscription();
+    }
+
+    /// <summary>
+    /// Listens to the MAIN session only while the strip reports on the main chat.
+    /// <para>
+    /// A branch has its own session, and the main chat keeps streaming while branches run: a
+    /// subscription kept in branch mode would fire on every token of the main agent for a strip
+    /// that cannot change — the exact listener multiplication
+    /// <c>docs/dev/render-performance.md</c> warns about.
+    /// </para>
+    /// </summary>
+    private void UpdateSessionSubscription()
+    {
+        var shouldListen = SubAgent is null;
+        if (shouldListen == _listeningToSession)
+            return;
+
+        _listeningToSession = shouldListen;
+        if (shouldListen)
+            ChatService.SessionChanged += HandlePropertyChanged;
+        else
+            ChatService.SessionChanged -= HandlePropertyChanged;
+    }
+
+    /// <summary>
+    /// True once <see cref="Dispose"/> has unsubscribed. The base class keeps its own disposed
+    /// flag for the trailing render; this one guards the EVENT handlers, which can fire in the
+    /// window between the unsubscribe and the renderer shutting down.
+    /// </summary>
+    private bool _unsubscribed;
 
     private void HandlePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        InvokeAsync(StateHasChanged);
+        // Session events may be raised from a background continuation (streaming, autosave):
+        // marshal to the renderer, otherwise StateHasChanged throws off-dispatcher. InvokeAsync is
+        // fire-and-forget, so an already-queued call would land on a dead component.
+        if (_unsubscribed)
+            return;
+
+        _ = InvokeAsync(StateHasChanged);
     }
 
-    public void Dispose()
+    private void HandleSubAgentStateChanged()
     {
-        ChatService.SessionChanged -= HandlePropertyChanged;
-        ProfileManager.PropertyChanged -= HandlePropertyChanged;
+        if (_unsubscribed)
+            return;
+
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _unsubscribed = true;
+            ChatService.SessionChanged -= HandlePropertyChanged;
+            ProfileManager.PropertyChanged -= HandlePropertyChanged;
+            _subscribedSubAgent?.StateChanged -= HandleSubAgentStateChanged;
+        }
+
+        base.Dispose(disposing);
     }
 }

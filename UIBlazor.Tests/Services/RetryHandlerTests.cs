@@ -28,6 +28,61 @@ public class RetryHandlerTests
         Assert.Equal(expectedDelay, delay);
     }
 
+    /// <summary>
+    /// A 429 is a rate limit, not a hiccup: the endpoint is refusing until its window rolls over,
+    /// so the wait is measured in MINUTES - one minute per attempt, capped at five so the default
+    /// budget of 10 attempts waits 35 minutes instead of 45.
+    /// </summary>
+    [Theory]
+    [InlineData(1, 60)]
+    [InlineData(2, 120)]
+    [InlineData(3, 180)]
+    [InlineData(4, 240)]
+    [InlineData(5, 300)]
+    [InlineData(6, 300)]
+    [InlineData(100, 300)]
+    // The multiplication must not overflow into a NEGATIVE delay: a negative wait is skipped
+    // entirely, which is the opposite of what the ceiling exists for.
+    [InlineData(35_791_395, 300)]
+    [InlineData(int.MaxValue, 300)]
+    public void GetRetryDelay_RateLimited_GrowsByOneMinutePerAttempt(int attempt, int expectedDelay)
+    {
+        // Act
+        var delay = _sut.GetRetryDelay(attempt, 429);
+
+        // Assert
+        Assert.Equal(expectedDelay, delay);
+    }
+
+    /// <summary>
+    /// An attempt number below 1 must not produce a zero delay: a rate-limited retry storm is the
+    /// one thing this schedule exists to prevent.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void GetRetryDelay_RateLimited_NonPositiveAttempt_WaitsOneMinute(int attempt)
+    {
+        Assert.Equal(60, _sut.GetRetryDelay(attempt, 429));
+    }
+
+    /// <summary>
+    /// Only 429 changes the schedule. Every other retryable status (5xx, 408, no status at all)
+    /// keeps the short table - a flapping relay recovers in seconds, not minutes.
+    /// </summary>
+    [Theory]
+    [InlineData(null, 2)]
+    [InlineData(500, 2)]
+    [InlineData(503, 2)]
+    [InlineData(408, 2)]
+    [InlineData(429, 60)]
+    public void GetRetryDelay_OnlyRateLimitUsesTheMinuteSchedule(int? statusCode, int expectedDelay)
+    {
+        var delay = _sut.GetRetryDelay(1, statusCode);
+
+        Assert.Equal(expectedDelay, delay);
+    }
+
     [Fact]
     public async Task WaitForRetryAsync_CountsDown_CallbackCalledEachSecond()
     {

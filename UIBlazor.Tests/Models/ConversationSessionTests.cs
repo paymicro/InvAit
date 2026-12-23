@@ -272,6 +272,27 @@ public class ConversationSessionTests
     }
 
     /// <summary>
+    /// The per-message cache share is a FACT OF HISTORY and is persisted with the timings, unlike
+    /// the session accumulator (<see cref="ConversationSession.PromptCache"/>), which is
+    /// <c>[JsonIgnore]</c>: after a reload the badges are still there and the header gauge is not.
+    /// </summary>
+    [Fact]
+    public void Serialize_MessageCachePercent_SurvivesReload()
+    {
+        // Arrange
+        var session = new ConversationSession { Id = "s" };
+        var message = new VisualChatMessage { Role = ChatMessageRole.Assistant, Content = "answer" };
+        message.Timings = new MessageTimings { Tokens = 10, CachePercent = 87 };
+        session.AddMessage(message);
+
+        // Act
+        var restored = JsonSerializer.Deserialize<ConversationSession>(JsonSerializer.Serialize(session))!;
+
+        // Assert
+        Assert.Equal(87, restored.GetMessagesSnapshot().Single().Timings!.CachePercent);
+    }
+
+    /// <summary>
     /// The note kind is a file format: a retry note writes no field at all (every note that
     /// predates the enum is one), an error note writes its kind and survives a reload.
     /// </summary>
@@ -280,7 +301,7 @@ public class ConversationSessionTests
     {
         // Arrange
         var session = new ConversationSession { Id = "s" };
-        session.AddMessage(VisualChatMessage.CreateTechnical("1/3 in 2s — boom"));
+        session.AddMessage(VisualChatMessage.CreateTechnical("1/3 in 0:02 — boom"));
         session.AddMessage(VisualChatMessage.CreateTechnical("HTTP transport: Stream failed", TechnicalNoteKind.Error));
 
         // Act
@@ -476,6 +497,58 @@ public class ConversationSessionTests
         for (var i = text.IndexOf(value, StringComparison.Ordinal); i >= 0; i = text.IndexOf(value, i + value.Length, StringComparison.Ordinal))
             count++;
         return count;
+    }
+
+    #endregion
+
+    #region Usage indicators
+
+    [Fact]
+    public void CountToolCalls_SumsCallsOfAllMessages()
+    {
+        var session = new ConversationSession { Id = "s" };
+        session.AddMessage(new VisualChatMessage
+        {
+            Role = ChatMessageRole.Assistant,
+            ToolCalls =
+            [
+                new ToolCall { Id = "1", Function = new ToolCallFunction { Name = "read_files" } },
+                new ToolCall { Id = "2", Function = new ToolCallFunction { Name = "grep" } }
+            ]
+        });
+        session.AddMessage(new VisualChatMessage
+        {
+            Role = ChatMessageRole.Assistant,
+            ToolCalls = [new ToolCall { Id = "3", Function = new ToolCallFunction { Name = "bash" } }]
+        });
+        session.AddMessage(VisualChatMessage.CreateUser("no tools here"));
+
+        Assert.Equal(3, session.CountToolCalls());
+    }
+
+    [Fact]
+    public void CountToolCalls_IsZero_ForEmptySession()
+    {
+        Assert.Equal(0, new ConversationSession { Id = "s" }.CountToolCalls());
+    }
+
+    [Fact]
+    public void UsageLimits_AndPromptCache_AreNotPersisted()
+    {
+        // A quota window lives for minutes, and the cache total describes work of THIS run: a
+        // value restored from a session file would describe a limit that expired days ago and a
+        // saving the current run never made.
+        var session = new ConversationSession
+        {
+            Id = "s",
+            UsageLimits = new ProviderUsageLimits { RateLimitLimit = 200, RateLimitRemaining = 185 },
+            PromptCache = new PromptCacheHit(100, 200)
+        };
+
+        var restored = JsonSerializer.Deserialize<ConversationSession>(JsonSerializer.Serialize(session))!;
+
+        Assert.Null(restored.UsageLimits);
+        Assert.Null(restored.PromptCache);
     }
 
     #endregion

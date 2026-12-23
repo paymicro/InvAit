@@ -465,7 +465,9 @@ public class ChatMessageViewTests : BunitContext
         // Assert
         var retryDiv = cut.Find(".retry-countdown");
         Assert.NotNull(retryDiv);
-        Assert.Contains("5", retryDiv.TextContent);
+        // m:ss, the same clock the tool timeout badge uses (ClockText) - a bare "5" would pass
+        // with the old seconds-only rendering too, so the format itself is asserted.
+        Assert.Contains("0:05", retryDiv.TextContent);
         Assert.Contains("2 / 3", retryDiv.TextContent);
     }
 
@@ -640,6 +642,102 @@ public class ChatMessageViewTests : BunitContext
         // Assert
         var badges = cut.FindAll(".rz-badge");
         Assert.Empty(badges);
+    }
+
+    [Fact]
+    public void ShouldRenderCacheBadge_WhenTheProviderReportedACacheHit()
+    {
+        // Arrange
+        _commonOptions.ShowMessageTimings = true;
+        var message = CreateMessage(ChatMessageRole.Assistant);
+        message.Timings = new MessageTimings
+        {
+            FirstToken = TimeSpan.FromMilliseconds(500),
+            TokensInSec = 50.5f,
+            Total = TimeSpan.FromSeconds(2),
+            CachePercent = 87
+        };
+
+        // Act
+        var cut = Render<ChatMessageView>(parameters => parameters
+            .Add(p => p.Message, message));
+
+        // Assert
+        var cacheBadge = cut.FindAll(".rz-badge").Single(b => b.TextContent.Contains("87%"));
+        Assert.Contains("fa-bolt", cacheBadge.InnerHtml);
+    }
+
+    /// <summary>
+    /// The cache badge is NOT under the first-token gate: a fully cached prompt is exactly what
+    /// produces the shortest TTFT, so gating it there would hide the badge precisely where it is
+    /// most informative.
+    /// </summary>
+    [Fact]
+    public void ShouldRenderCacheBadge_EvenWhenFirstTokenIsFast()
+    {
+        // Arrange
+        _commonOptions.ShowMessageTimings = true;
+        var message = CreateMessage(ChatMessageRole.Assistant);
+        message.Timings = new MessageTimings
+        {
+            FirstToken = TimeSpan.FromMilliseconds(50), // under the 100 ms gate
+            TokensInSec = 50.5f,
+            Total = TimeSpan.FromSeconds(2),
+            CachePercent = 92
+        };
+
+        // Act
+        var cut = Render<ChatMessageView>(parameters => parameters
+            .Add(p => p.Message, message));
+
+        // Assert: the timing badges are hidden, the cache badge is not.
+        var badges = cut.FindAll(".rz-badge");
+        Assert.Single(badges);
+        Assert.Contains("92%", badges[0].TextContent);
+    }
+
+    [Fact]
+    public void ShouldNotRenderCacheBadge_WhenTheProviderReportedNoCache()
+    {
+        // Arrange
+        _commonOptions.ShowMessageTimings = true;
+        var message = CreateMessage(ChatMessageRole.Assistant);
+        message.Timings = new MessageTimings
+        {
+            FirstToken = TimeSpan.FromMilliseconds(500),
+            TokensInSec = 50.5f,
+            Total = TimeSpan.FromSeconds(2)
+        };
+
+        // Act
+        var cut = Render<ChatMessageView>(parameters => parameters
+            .Add(p => p.Message, message));
+
+        // Assert
+        Assert.DoesNotContain("fa-bolt", cut.Markup);
+    }
+
+    [Fact]
+    public void ShouldNotRenderCacheBadge_WhenTheCacheShareIsZero()
+    {
+        // Arrange: a provider that reports 0 cached tokens says "the cache did not help"; a 0%
+        // badge on every message would read as "this provider does not report it at all".
+        _commonOptions.ShowMessageTimings = true;
+        var message = CreateMessage(ChatMessageRole.Assistant);
+        message.Timings = new MessageTimings
+        {
+            FirstToken = TimeSpan.FromMilliseconds(500),
+            TokensInSec = 50.5f,
+            Total = TimeSpan.FromSeconds(2),
+            CachePercent = 0
+        };
+
+        // Act
+        var cut = Render<ChatMessageView>(parameters => parameters
+            .Add(p => p.Message, message));
+
+        // Assert
+        Assert.DoesNotContain("fa-bolt", cut.Markup);
     }
 
     #endregion
@@ -1011,7 +1109,7 @@ public class ChatMessageViewTests : BunitContext
     public void TechnicalNote_RendersDividerRow_NotMarkdownContent()
     {
         // Arrange
-        var message = VisualChatMessage.CreateTechnical("2/10 in 5s — HttpCode: 429 | slow down");
+        var message = VisualChatMessage.CreateTechnical("2/10 in 2:00 — HttpCode: 429 | slow down");
 
         // Act
         var cut = Render<ChatMessageView>(p => p.Add(x => x.Message, message));
@@ -1021,7 +1119,7 @@ public class ChatMessageViewTests : BunitContext
         var note = cut.Find(".tech-note");
         Assert.Contains("divider-row", note.ClassList);
         Assert.Contains(SharedResource.RetryNoteTitle, note.TextContent);
-        Assert.Contains("2/10 in 5s", note.TextContent);
+        Assert.Contains("2/10 in 2:00", note.TextContent);
         Assert.Empty(cut.FindAll(".message-content-stub"));
     }
 
@@ -1101,7 +1199,7 @@ public class ChatMessageViewTests : BunitContext
     public void RetryNote_KeepsWarningAccentAndTitle()
     {
         // Arrange
-        var message = VisualChatMessage.CreateTechnical("1/3 in 2s — boom");
+        var message = VisualChatMessage.CreateTechnical("1/3 in 0:02 — boom");
 
         // Act
         var cut = Render<ChatMessageView>(p => p.Add(x => x.Message, message));

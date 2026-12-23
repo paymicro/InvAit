@@ -712,7 +712,7 @@
     <value>Retry</value>
   </data>
   <data name="RetryNoteFormat" xml:space="preserve">
-    <value>{0}/{1} in {2}s</value>
+    <value>{0}/{1} in {2}</value>
   </data>
   <data name="RetryNoteDismiss" xml:space="preserve">
     <value>Dismiss retry note</value>
@@ -770,5 +770,35 @@
   </data>
   <data name="ImagesTotalTooLarge" xml:space="preserve">
     <value>Attached images are too large in total (max {0} MB per message)</value>
+  </data>
+  <data name="UsageCachedTokens" xml:space="preserve">
+    <value>Cached tokens (session)</value>
+  </data>
+  <data name="UsageCachedTokensMessage" xml:space="preserve">
+    <value>Cached tokens of this message</value>
+  </data>
+  <data name="UsageLimitCompletionToken" xml:space="preserve">
+    <value>Completion tokens</value>
+  </data>
+  <data name="UsageLimitPromptToken" xml:space="preserve">
+    <value>Prompt tokens</value>
+  </data>
+  <data name="UsageLimitRequest" xml:space="preserve">
+    <value>Requests</value>
+  </data>
+  <data name="UsageLimitRateLimit" xml:space="preserve">
+    <value>Rate limit</value>
+  </data>
+  <data name="UsageLimitNotAllowed" xml:space="preserve">
+    <value>not allowed</value>
+  </data>
+  <data name="UsageLimitTooltipFormat" xml:space="preserve">
+    <value>{0}: {1:N0} / {2:N0} ({3}%)</value>
+  </data>
+  <data name="UsageLimitNotAllowedFormat" xml:space="preserve">
+    <value>{0} — {1}</value>
+  </data>
+  <data name="ToolCallsTooltipFormat" xml:space="preserve">
+    <value>{0}: {1:N0}</value>
   </data>
 </root>

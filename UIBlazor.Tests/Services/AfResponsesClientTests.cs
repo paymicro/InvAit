@@ -304,6 +304,32 @@ public class AfResponsesClientTests
         Assert.Equal(3, usage.ReasoningTokenCount);
     }
 
+    /// <summary>
+    /// Responses reports the prompt cache in <c>input_tokens_details.cached_tokens</c> (not
+    /// <c>prompt_tokens_details</c>): without the mapping the cache indicator would never appear
+    /// on a Responses profile.
+    /// </summary>
+    [Fact(Timeout = 20000)]
+    public async Task Streaming_CompletedEvent_MapsCachedInputTokens()
+    {
+        var sse = """
+            event: response.completed
+
+            data: {"type":"response.completed","response":{"id":"resp_1","usage":{"input_tokens":100,"output_tokens":5,"total_tokens":105,"input_tokens_details":{"cached_tokens":80}}}}
+
+            """;
+        using var server = StartSseServer(sse);
+        using var client = CreateClient(server);
+
+        var updates = await CollectUpdates(client);
+
+        var usage = updates
+            .SelectMany(u => u.Contents)
+            .OfType<UsageContent>()
+            .Single().Details;
+        Assert.Equal(80, usage.CachedInputTokenCount);
+    }
+
     // ------------------------------------------------------------------
     // (d) non-streaming: output_text / reasoning summary / function_call
     // ------------------------------------------------------------------

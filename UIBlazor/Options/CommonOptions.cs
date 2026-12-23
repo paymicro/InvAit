@@ -63,6 +63,11 @@ public class CommonOptions : BaseOptions
     /// ending the run. There is no retryability signal to read here — silence is indistinguishable
     /// from a provider hiccup, so the whole budget applies.
     /// </para>
+    /// <para>
+    /// The budget counts ATTEMPTS, not time, so what one attempt COSTS depends on the failure:
+    /// a <c>429</c> waits a minute per attempt (capped at five) while everything else waits
+    /// 2/5/10/20 s — see <see cref="Services.RetryHandler"/>.
+    /// </para>
     /// </summary>
     public int MaxRetries { get; set => SetIfChanged(ref field, value); } = 10;
 
