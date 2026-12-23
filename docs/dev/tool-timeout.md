@@ -167,15 +167,111 @@ keeps the process alive: the request is already forgotten on the UI side, and no
 fix that; it needs per-call cancellation (`todo.md`, the "Отмена тулзы в бейдже таймаута" item),
 which is why that item is a prerequisite for a real cancel button, not a UI task.
 
-The two hosts also differ in REACH, not in limit: the C# `ProcessExecutor` kills the whole process
-tree, while `spawnSync` kills only the direct child. A wrapped build (`sh -c` → `dotnet build`) can
-therefore outlive its timeout in VS Code and keep the CPU busy. Closing that needs explicit
-process-group handling, so it is documented rather than pretended away.
+## Killing the tree without addressing it by PID
+
+A timeout or a cancellation must kill the WHOLE tree the command spawned. Addressing that tree by
+number is unsafe in two ways, and both were real:
+
+| Trap | What happened |
+|------|---------------|
+| The tree is walked by a SNAPSHOT of parent ids | a grandchild whose intermediate parent already exited is unreachable — the walk starts from the shell's PID and the link is gone — so it outlived the timeout |
+| The number may be REUSED | `taskkill /T /F /PID` / `pkill -9 -P` after the process exited can hit an unrelated tree |
+
+The two platforms answer this differently:
+
+| Platform | Mechanism | Why not the alternative |
+|----------|-----------|-------------------------|
+| Windows | Job Object (`ToolCore/ProcessJob.cs`): `CreateJobObject` + `AssignProcessToJobObject` right after `Start()`, `TerminateJobObject` on timeout | the kernel holds process HANDLES, so PID reuse is impossible and an orphaned grandchild stays in the job |
+| Unix | the shell is launched through `setsid -w`, so it becomes the LEADER OF ITS OWN GROUP; `kill -9 -PID` then addresses exactly that tree | without `setsid` the group is inherited from the host, so `kill -9 -PID` either does nothing or hits the wrong group; `pkill -P` after the parent exited finds nobody or somebody else's children |
+
+`setsid -w` is what makes the group kill safe: `-w` keeps the wrapper alive until the shell exits,
+so the PID we track IS the group leader. Without `-w` the wrapper forks and exits, and the PID we
+watch would belong to a process that is already gone.
+
+Two independent guards stand between us and a group kill of the wrong tree:
+
+| Guard | What it rules out |
+|-------|-------------------|
+| the "own group" fact is a PARAMETER from the launch site, not probed with `ps` | without `setsid` the shell's PID can coincidentally equal the host's PGID, and a probe would answer "leader", authorising a kill of the host |
+| `IsOwnGroupLeader` reads `/proc/{pid}/stat` and requires `pgrp == pid` | `setsid` FORKS when it is already a group leader, so the PID we watch would be the parent of the group leader and `kill -9 -PID` would address the HOST's group |
+
+The `/proc` probe is the second guard, not a replacement for the first: the parameter says "we asked
+for our own group", the probe says "the kernel agrees this PID leads it". Where `/proc` does not
+exist (macOS) the probe answers "not a leader" and the group kill is never used — the `pgrep -P`
+fallback below takes over instead.
+
+When `setsid` is unavailable, the code falls back to a top-down `pgrep -P` walk while the parent is
+still alive — which cannot reach an orphaned grandchild, and that is the accepted cost of that
+fallback. The walk has ONE budget for the whole tree (`DescendantWalkBudgetMs`), not a timeout per
+node: a hung `pgrep` over an N-node tree would otherwise stretch the timeout path by 6·N seconds and
+eat the client grace. If `pgrep` is missing too (minimal images), only the direct child is killed and a WARNING
+names the reason: a silent fallback would look like the tree was handled.
+
+The job is LOCAL to one call. A shared job would make one timed-out call kill its siblings: a batch
+of three bash calls would lose two.
+
+`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` is deliberately NOT set: closing the handle also happens on a
+normal exit, and a background process the user started on purpose (`npm run dev &`) must not die with
+the shell. Killing happens ONLY on timeout or cancellation.
+
+When the job cannot be assigned (nested jobs are refused, no rights), the code falls back to
+`taskkill /T /F /PID` and logs a WARNING — a silent fallback would look like the tree was handled.
+After a kill the process is checked once more; a survivor is logged with its PID, so a leak stops
+being invisible.
+
+Known window on Windows: `AssignProcessToJobObject` enrols the process itself, not the descendants
+it already created, so a grandchild forked between `Start()` and the assignment stays outside the
+job. Closing that needs `CREATE_SUSPENDED` + assign + resume, which `Process.Start` does not offer.
+
+## The pipes are drained, and stdin is closed
+
+Two defects made a healthy command look like a timeout:
+
+| Defect | What happened |
+|--------|---------------|
+| The reader stopped at the output limit | the child blocked in `write()` on a full pipe and never exited, `Exited` never fired, and the call waited out the whole timeout — reporting `Command timed out` about a command that was fine |
+| stdin was inherited from the host | a command reading stdin (`cat` with no arguments, `read`, `ssh`) blocked forever, and no timeout can tell that from work |
+
+So `ReadStreamLimitedAsync` limits the BUFFER, not the read loop: past the limit the excess is drained
+and dropped. The drain is bounded ONLY after the process exits (`PostExitDrainGraceMs`): while the
+command is still running it may be as slow as it likes, but a background process that inherited
+stdout (`npm run dev &`) keeps the pipe open forever, and an unbounded drain would hang the call and
+replace the whole output with `[Stream reading timed out]`. The bound races the READ itself, not a
+check after it — a background process that stays silent never completes a read at all.
+
+The bound applies to BOTH paths, truncated and not: a small output behind a background pipe holder
+lost the whole text to `[Stream reading timed out]` just as a large one did.
+
+`RedirectStandardInput` is on and stdin is closed right after `Start()`, which is
+the same principle as `NonInteractiveEnv` (`TERM=dumb`, `GIT_TERMINAL_PROMPT=0`): interactivity is
+impossible in this channel, and silently waiting for input is not an answer.
+
+## The Node host still kills only the direct child
+
+`spawnSync` returns only after the child has exited, so by the time `ETIMEDOUT` is reported the PID
+is already dead and reusable — `taskkill /T /F /PID` on it answers "not found" and `pgrep -P` finds
+nothing. Killing the tree there needs an async `spawn` with `detached: true` and a group kill, which
+changes `dispatchTool` from sync to async and touches every caller and test. That is a separate
+change, not a timeout knob; until then the divergence is real and documented here rather than
+pretended away.
 
 ## Test seams
 
 - `ToolCore.Tests/ProcessExecutorTests`: `timeoutMs: 0` still succeeds (fallback, not instant kill);
-  the timeout message prints the effective limit.
+  the timeout message prints the effective limit; a verbose command past `outputLimit` completes
+  instead of hanging (the volume must exceed the pipe capacity, or the test passes on the old
+  reader too); a command reading stdin returns — and the REDIRECT ITSELF is asserted directly on
+  `ProcessExecutor.CreateStartInfo`, because the behavioural half passes on the buggy code (the test
+  runner's own stdin is already closed, so the reader gets EOF without any redirection); a background
+  process holding the pipe does not hang
+  the call — both with a truncated and with a SMALL output, and `Error` is checked too (it used to be
+  replaced by the stub as well); a grandchild is dead after the timeout (a BASELINE check only — the
+  intermediate parent is alive there, so `taskkill /T` handles it too and the test passes on the old
+  code), and an ORPHANED grandchild (whose intermediate parent already exited) is dead as well — that
+  one is the real proof that the tree is addressed by job handle and not by PID; a deliberately
+  backgrounded process survives a normal exit. `IsGroupLeaderStat` is tested as a pure function
+  (the `comm` field may contain spaces and parens, so the parse must start at the LAST `)` — a
+  naive split misreads `pgrp` and would authorise a group kill of the host).
 - `UIBlazor.Tests/VS/VsBridgeTests`: `ComputeWait` is strictly greater than the setting (and than the
   whole MCP chain), falls back on a non-positive one, and saturates instead of overflowing into a
   negative wait on a value near `int.MaxValue` — no waiting, so no flakiness.

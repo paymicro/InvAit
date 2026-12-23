@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
-using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
 using System.Text.Encodings.Web;
 
@@ -794,7 +793,7 @@ public class ChatService(
         }
     }
 
-    private const int _maxSessions = 5;
+    private const int _maxSessions = 15;
     private List<SessionSummary>? _recentSessionsCache;
 
     /// <summary>

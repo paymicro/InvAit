@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Moq;
 
 namespace ToolCore.Tests;
@@ -368,6 +369,272 @@ public class ProcessExecutorTests
         Assert.True(result.TimedOut);
         Assert.Contains("after 100ms", result.Error, StringComparison.Ordinal);
     }
+
+    // ---------------------------------------------------------------------
+    // Пайпы, stdin и убийство дерева
+    // ---------------------------------------------------------------------
+
+    [Fact]
+    public async Task ExecuteAsync_TruncatedOutput_StillCompletesInsteadOfHangingUntilTimeout()
+    {
+        // Лимит ограничивает БУФЕР, а не цикл чтения. Раньше читатель бросал трубу на лимите,
+        // ребёнок блокировался в write() на заполненном пайпе и не выходил никогда: исправная
+        // болтливая команда получала «Command timed out» через две минуты.
+        //
+        // ВАЖНО: объём обязан ПРЕВЫШАТЬ ёмкость анонимного пайпа (замерено: ~20 КБ на Windows),
+        // иначе ребёнок не блокируется и тест проходит даже на старом, баговом ридере.
+        var executor = new ProcessExecutor(_mockLogger.Object);
+        var command = EnvironmentHelpers.GetPrintCommand();
+        var args = EnvironmentHelpers.GetLargeOutputArgs();
+
+        var result = await executor.ExecuteAsync(
+            command, args, timeoutMs: 20_000, outputLimit: 200,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(result.TimedOut, "A verbose command must not be reported as a timeout.");
+        Assert.True(result.Success, result.Error);
+        Assert.Contains("Output truncated", result.Output, StringComparison.Ordinal);
+        Assert.True(result.Output.Length < 1000, $"Output should stay near the limit, was {result.Output.Length} chars");
+    }
+
+    [Theory]
+    [InlineData("1234 (sh) S 1 1234 1234 34816 1234 4194304 100 0 0 0", 1234, true)]
+    [InlineData("1234 (sh) S 1 9999 1234 34816 1234 4194304 100 0 0 0", 1234, false)]
+    // comm с пробелом и СКОБКОЙ: разбор обязан идти от последней скобки, иначе pgrp уедет.
+    [InlineData("1234 (sh (devel)) S 1 1234 1234 34816 1234 4194304 100 0 0 0", 1234, true)]
+    [InlineData("1234 (sh (devel)) S 1 9999 1234 34816 1234 4194304 100 0 0 0", 1234, false)]
+    // Мусор и обрезки — «не лидер», а не исключение: безопаснее убить меньше.
+    [InlineData("", 1234, false)]
+    [InlineData("1234 (sh", 1234, false)]
+    [InlineData("1234 (sh) S", 1234, false)]
+    [InlineData("1234 (sh) S 1 notanumber 1234", 1234, false)]
+    public void IsGroupLeaderStat_ReadsPgrpPastTheLastClosingParen(string stat, int pid, bool expected)
+    {
+        // Групповое убийство `kill -9 -PID` разрешается только при pgrp == pid. Ошибка разбора
+        // здесь — это либо недобитое дерево, либо убийство ГРУППЫ ХОСТА (самой IDE).
+        Assert.Equal(expected, ProcessExecutor.IsGroupLeaderStat(stat, pid));
+    }
+
+    [Fact]
+    public void CreateStartInfo_RedirectsStdin_SoAReaderGetsEof()
+    {
+        // Детерминированная проверка САМОГО ФАКТА перенаправления. Поведенческий тест здесь
+        // не доказателен: у раннера тестов stdin уже закрыт, поэтому `cat`/`more` получают EOF
+        // и БЕЗ перенаправления — тест проходил бы и на баговом коде (проверено откатом).
+        // Именно отсутствие перенаправления вешало вызов в реальном хосте, где stdin — консоль.
+        var startInfo = ProcessExecutor.CreateStartInfo(
+            EnvironmentHelpers.GetShellCommand(),
+            EnvironmentHelpers.GetStdinReaderArgs(),
+            workingDirectory: null);
+
+        Assert.True(startInfo.RedirectStandardInput,
+            "stdin must be redirected, otherwise a command reading it inherits the host console and blocks forever.");
+        Assert.False(startInfo.UseShellExecute, "Redirected streams require UseShellExecute = false.");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_CommandReadingStdin_ReturnsInsteadOfBlocking()
+    {
+        // Поведенческая половина: команда, читающая stdin, получает EOF и выходит с успехом.
+        // Сама по себе доказательством фикса не является (см. тест выше) — она ловит
+        // регрессию «перенаправили, но не закрыли», при которой ребёнок ждёт ввод вечно.
+        var executor = new ProcessExecutor(_mockLogger.Object);
+        var command = EnvironmentHelpers.GetShellCommand();
+        var args = EnvironmentHelpers.GetStdinReaderArgs();
+
+        var result = await executor.ExecuteAsync(
+            command, args, timeoutMs: 10_000, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(result.TimedOut, "A command reading stdin must get EOF, not a timeout.");
+        Assert.False(result.WasKilled);
+        Assert.True(result.Success, result.Error);
+    }
+
+    [Fact]
+    public async Task ExecuteBashAsync_Timeout_KillsGrandchildNotOnlyTheShell()
+    {
+        // БАЗОВАЯ проверка: убивается всё дерево, а не только оболочка.
+        //
+        // ДОКАЗАТЕЛЬСТВОМ работы Job Object этот тест НЕ является: промежуточный родитель
+        // (powershell) ЖИВ, поэтому старый `taskkill /T /F` (и `pkill -P` на Unix) тоже
+        // достаёт внука — проверено откатом, тест проходит и на баговом коде. Настоящее
+        // доказательство — ExecuteBashAsync_Timeout_KillsOrphanedGrandchildWhoseParentAlreadyExited.
+        var executor = new ProcessExecutor(_mockLogger.Object);
+        var pidFile = Path.Combine(Path.GetTempPath(), $"invait_grandchild_{Guid.NewGuid():N}.pid");
+        try
+        {
+            // Внук пишет свой PID и живёт дольше таймаута.
+            var script = EnvironmentHelpers.GetBackgroundProcessScript(pidFile, keepShellAlive: true);
+
+            // Таймаут с запасом: холодный старт PowerShell (антивирус, нагруженный раннер)
+            // занимает до ~2 с, и меньший лимит убил бы процесс раньше, чем свидетель успеет
+            // записать PID — тест падал бы не из-за дефекта, а из-за медленного свидетеля.
+            var result = await executor.ExecuteBashAsync(
+                script, timeoutMs: 8000, cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.True(result.TimedOut);
+
+            var grandchildPid = ReadPid(pidFile);
+            Assert.True(grandchildPid > 0, "The script must have recorded the grandchild PID.");
+
+            Assert.True(await WaitForProcessExitAsync(grandchildPid, TimeSpan.FromSeconds(5)),
+                $"Grandchild PID {grandchildPid} survived the timeout kill.");
+        }
+        finally
+        {
+            try { File.Delete(pidFile); } catch { /* ignore */ }
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteBashAsync_Timeout_KillsOrphanedGrandchildWhoseParentAlreadyExited()
+    {
+        // Самый жёсткий случай и единственное доказательство, что работает именно Job Object, а
+        // не `taskkill /T`: промежуточный родитель (powershell) УЖЕ ВЫШЕЛ, поэтому внук (ping)
+        // переподвешен и из дерева, которое taskkill обходит от PID оболочки, недостижим.
+        // Job держит ХЕНДЛЫ, поэтому достаёт его независимо от родственных связей.
+        var executor = new ProcessExecutor(_mockLogger.Object);
+        var pidFile = Path.Combine(Path.GetTempPath(), $"invait_orphan_{Guid.NewGuid():N}.pid");
+        try
+        {
+            var script = EnvironmentHelpers.GetOrphanedGrandchildScript(pidFile);
+
+            var result = await executor.ExecuteBashAsync(
+                script, timeoutMs: 8000, cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.True(result.TimedOut);
+
+            var orphanPid = ReadPid(pidFile);
+            Assert.True(orphanPid > 0, "The script must have recorded the orphaned grandchild PID.");
+
+            Assert.True(await WaitForProcessExitAsync(orphanPid, TimeSpan.FromSeconds(5)),
+                $"Orphaned grandchild PID {orphanPid} survived the timeout kill — " +
+                "that means the tree was addressed by PID instead of by job handle.");
+        }
+        finally
+        {
+            try { File.Delete(pidFile); } catch { /* ignore */ }
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteBashAsync_BackgroundProcessHoldingThePipe_DoesNotHangTheCall()
+    {
+        // Фоновый процесс, унаследовавший stdout (`npm run dev &`), держит пайп открытым:
+        // EOF не наступает никогда. Без предела дренажа вызов висел бы вечно, а весь вывод
+        // подменялся бы на «[Stream reading timed out]» вместо честно усечённого.
+        var executor = new ProcessExecutor(_mockLogger.Object);
+
+        var result = await executor.ExecuteBashAsync(
+            EnvironmentHelpers.GetBackgroundPipeHolderScript(),
+            timeoutMs: 15_000, outputLimit: 200,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(result.TimedOut, "A background pipe holder must not turn into a timeout.");
+        Assert.True(result.Success, result.Error);
+        Assert.Contains("Output truncated", result.Output, StringComparison.Ordinal);
+        // Error тоже не должен быть заглушкой: раньше он подменялся на «[Stream reading timed out]».
+        Assert.DoesNotContain("Stream reading timed out", result.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ExecuteBashAsync_BackgroundProcessHoldingThePipe_SmallOutput_KeepsTheOutput()
+    {
+        // Тот же дефект, но БЕЗ усечения: вывод мал, лимит не достигнут. Раньше дедлайн
+        // включался только после усечения, поэтому здесь весь вывод терялся и подменялся
+        // на «[Stream reading timed out]» — ровно тот сценарий, ради которого всё делалось.
+        var executor = new ProcessExecutor(_mockLogger.Object);
+
+        var result = await executor.ExecuteBashAsync(
+            EnvironmentHelpers.GetSmallOutputPipeHolderScript(),
+            timeoutMs: 15_000, outputLimit: 30_000,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(result.TimedOut, "A background pipe holder must not turn into a timeout.");
+        Assert.True(result.Success, result.Error);
+        Assert.Contains("hello", result.Output, StringComparison.Ordinal);
+        Assert.DoesNotContain("Stream reading timed out", result.Output, StringComparison.Ordinal);
+        Assert.DoesNotContain("Stream reading timed out", result.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ExecuteBashAsync_NormalExit_LeavesDeliberateBackgroundProcessAlive()
+    {
+        // Убийство — только на таймауте и отмене. Фон, запущенный пользователем намеренно
+        // (`npm run dev &`), умирать вместе с оболочкой не должен: KILL_ON_JOB_CLOSE не выставлен.
+        var executor = new ProcessExecutor(_mockLogger.Object);
+        var pidFile = Path.Combine(Path.GetTempPath(), $"invait_bg_{Guid.NewGuid():N}.pid");
+        int backgroundPid = 0;
+        try
+        {
+            var script = EnvironmentHelpers.GetBackgroundProcessScript(pidFile, keepShellAlive: false);
+
+            var result = await executor.ExecuteBashAsync(
+                script, timeoutMs: 10_000, cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.True(result.Success, result.Error);
+
+            backgroundPid = ReadPid(pidFile);
+            Assert.True(backgroundPid > 0, "The script must have recorded the background PID.");
+
+            // Даём ядру время закрыть хендл job'а, затем убеждаемся, что фон жив.
+            await Task.Delay(300, TestContext.Current.CancellationToken);
+            Assert.True(IsProcessAlive(backgroundPid),
+                "A deliberately backgrounded process must NOT be killed on a normal exit.");
+        }
+        finally
+        {
+            if (backgroundPid > 0)
+            {
+                try
+                {
+                    using var process = Process.GetProcessById(backgroundPid);
+                    process.Kill();
+                }
+                catch { /* уже мёртв */ }
+            }
+            try { File.Delete(pidFile); } catch { /* ignore */ }
+        }
+    }
+
+    private static int ReadPid(string pidFile)
+    {
+        if (!File.Exists(pidFile))
+            return 0;
+
+        return int.TryParse(File.ReadAllText(pidFile).Trim(), out var pid) ? pid : 0;
+    }
+
+    private static bool IsProcessAlive(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false; // процесс не найден — значит мёртв
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static async Task<bool> WaitForProcessExitAsync(int pid, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (!IsProcessAlive(pid))
+                return true;
+
+            await Task.Delay(100);
+        }
+
+        return !IsProcessAlive(pid);
+    }
 }
 
 /// <summary>
@@ -448,5 +715,99 @@ internal static class EnvironmentHelpers
             return $"/c powershell -Command \"for($i=0;$i -lt {count};$i++){{ Write-Error '{text}' }}\"";
         }
         return $"-c \"for i in $(seq 1 {count}); do echo '{text}' >&2; done\"";
+    }
+
+    /// <summary>
+    /// Команда, читающая stdin до EOF. Без закрытого stdin она ждёт ввод вечно.
+    /// </summary>
+    public static string GetStdinReaderArgs()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return "/c more";
+        }
+        return "-c \"cat\"";
+    }
+
+    /// <summary>
+    /// Вывод, заведомо превышающий ёмкость анонимного пайпа (~20 КБ на Windows).
+    /// <para>
+    /// Меньший объём не воспроизводит дефект: ребёнок не успевает заблокироваться в
+    /// <c>write()</c>, поэтому тест на дренаж проходил бы и на старом, баговом ридере.
+    /// </para>
+    /// </summary>
+    public static string GetLargeOutputArgs()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            // PowerShell-цикл на 200k итераций идёт 20 с — берём быстрый генератор.
+            return "/c for /L %i in (1,1,40000) do @echo AAAAAAAAAA";
+        }
+        return "-c \"yes AAAAAAAAAA | head -n 40000\"";
+    }
+
+    /// <summary>
+    /// Много вывода, а затем фоновый процесс, который НАСЛЕДУЕТ stdout и держит пайп открытым.
+    /// <para>
+    /// Фон живёт 5 с, а не 30: PID из <c>$!</c> — это MSYS-номер, а не Windows PID, поэтому
+    /// убить его из теста по номеру нельзя (можно попасть в чужой процесс). Короткий срок
+    /// делает остаток безвредным.
+    /// </para>
+    /// </summary>
+    public static string GetBackgroundPipeHolderScript()
+        => "yes AAAAAAAAAA | head -n 3000; sleep 5 &";
+
+    /// <summary>
+    /// То же, но с МАЛЫМ выводом: лимит не достигается, усечения нет.
+    /// </summary>
+    public static string GetSmallOutputPipeHolderScript()
+        => "echo hello; sleep 5 &";
+
+    /// <summary>
+    /// Скрипт, запускающий ФОНОВЫЙ процесс и записывающий его PID в файл.
+    /// <para>
+    /// На Windows PID обязан быть настоящим Windows PID: <c>$!</c> в Git Bash — это номер
+    /// MSYS, которого в таблице процессов Windows нет, и проверка «жив ли он» проходила бы
+    /// вхолостую (всегда «мёртв»). Поэтому здесь PowerShell с <c>Start-Process -PassThru</c>.
+    /// </para>
+    /// </summary>
+    public static string GetBackgroundProcessScript(string pidFile, bool keepShellAlive)
+    {
+        var forwardSlashes = pidFile.Replace("\\", "/");
+
+        if (OperatingSystem.IsWindows())
+        {
+            // Одинарные кавычки: sh не должен раскрывать $p.
+            var sleep = keepShellAlive ? "; Start-Sleep -Seconds 30" : string.Empty;
+            return "powershell -NoProfile -Command '" +
+                   "$p = Start-Process -FilePath \"ping\" -ArgumentList \"-n\",\"30\",\"127.0.0.1\" " +
+                   "-PassThru -WindowStyle Hidden; " +
+                   $"Set-Content -Path \"{forwardSlashes}\" -Value $p.Id{sleep}';";
+        }
+
+        var keep = keepShellAlive ? "; sleep 30" : string.Empty;
+        return $"sleep 30 & echo $! > '{forwardSlashes}'{keep}";
+    }
+
+    /// <summary>
+    /// Скрипт, запускающий внука, чей промежуточный родитель СРАЗУ ВЫХОДИТ: внук остаётся
+    /// осиротевшим и недостижимым для обхода дерева по PID.
+    /// </summary>
+    public static string GetOrphanedGrandchildScript(string pidFile)
+    {
+        var forwardSlashes = pidFile.Replace("\\", "/");
+
+        if (OperatingSystem.IsWindows())
+        {
+            // powershell стартует ping и сразу выходит: ping переподвешен. Оболочка при этом
+            // ОСТАЁТСЯ ЖИВА (sleep), иначе таймаут не сработает и тест проверит не то.
+            return "powershell -NoProfile -Command '" +
+                   "$p = Start-Process -FilePath \"ping\" -ArgumentList \"-n\",\"30\",\"127.0.0.1\" " +
+                   "-PassThru -WindowStyle Hidden; " +
+                   $"Set-Content -Path \"{forwardSlashes}\" -Value $p.Id'; sleep 30";
+        }
+
+        // POSIX: subshell выходит, sleep остаётся осиротевшим; оболочка ждёт, чтобы сработал таймаут.
+        return $"( sleep 30 & echo $! > '{forwardSlashes}' ); sleep 30";
     }
 }
