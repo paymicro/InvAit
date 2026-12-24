@@ -1,0 +1,26 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>InvAit</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="PhotinoX" Version="5.8.0" />
+    <ProjectReference Include="..\..\McpHost\McpHost.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Указываем относительный путь к исходной папке wwwroot -->
+    <Content Include="..\..\InvAit\UI\wwwroot\**\*.*">
+      <!-- Куда положить файлы в выходной папке (bin/.../UI/wwwroot) -->
+      <Link>UI\wwwroot\%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+</Project>

@@ -1,4 +1,7 @@
 <Solution>
+  <Folder Name="/StandaloneApp/">
+    <Project Path="StandaloneApp/PhotinoX/PhotinoApp.csproj" Id="03b7a1d4-49b9-469c-8ade-c57ef6d0e9f6" />
+  </Folder>
   <Folder Name="/Tests/">
     <Project Path="ToolCore.Tests/ToolCore.Tests.csproj" Id="4ccc7489-ef13-46d2-9de3-754f9655f9d2" />
     <Project Path="UIBlazor.Tests/UIBlazor.Tests.csproj" Id="7d8da161-93d8-47da-bd80-d061c4a5be3e" />
