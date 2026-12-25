@@ -80,6 +80,8 @@ code.hljs {
 }
 
 .rz-chat-send-btn {
+    padding: 6px;
+    border-radius: 12px;
 }
 
 .rz-chat-messages {

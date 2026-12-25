@@ -86,12 +86,18 @@
                         @* Сжатие контекста предлагается там, где начинается прогон: в самом поле ввода *@
                         <CompressHint OnCompress="OnCompressRequested" IsLoading="IsLoading" />
                         <Tooltip Text="@SharedResource.SendMessage">
-                            <RadzenButton Icon="send"
-                                ButtonStyle="ButtonStyle.Base"
-                                Variant="Variant.Text"
+                            <RadzenButton
+                                ButtonStyle="ButtonStyle.Primary"
+                                class="rz-chat-send-btn"
+                                Size="ButtonSize.Small"
+                                Variant="Variant.Filled"
                                 Disabled="@(!CanSend())"
-                                Click="@OnSendClick"
-                                class="rz-chat-send-btn" />
+                                Click="@OnSendClick" >
+                                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M12 19V5" />
+                                    <path d="M5 12l7-7 7 7" />
+                                </svg>
+                            </RadzenButton>
                         </Tooltip>
                         <Tooltip Text="@SharedResource.Cancel">
                             <RadzenButton Icon="close"

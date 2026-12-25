@@ -97,7 +97,13 @@ if (isVSCode) {
 
 // ОТПРАВКА: UIBlazor -> Бэкенд
 window.postVsMessage = msg => {
-    if (window.chrome?.webview) {
+    if (window.external && typeof window.external.sendMessage === 'function') {
+        // Код для Standalone PhonioApp - принимает только сериализованные строки
+        window.external.sendMessage(JSON.stringify(msg));
+        if (msg.action != 'log_error')
+            console.log("=> ", msg);
+        return "OK";
+    } else if (window.chrome?.webview) {
         // Код для Visual Studio 2026
         window.chrome.webview.postMessage(msg);
         if (msg.action != 'log_error')
@@ -139,7 +145,12 @@ function handleIncomingMessage(data) {
 }
 
 // Подписываемся на события в зависимости от среды
-if (window.chrome && window.chrome.webview) {
+if (window.external && typeof window.external.sendMessage === 'function') {
+    // Для Standalone PhonioApp - отправляет сериализованные строки
+    window.external.receiveMessage(function (msg) {
+        handleIncomingMessage(JSON.parse(msg))
+    });
+} else if (window.chrome && window.chrome.webview) {
     // Для Visual Studio
     window.chrome.webview.addEventListener('message', ({ data }) => handleIncomingMessage(data));
 } else if (isVSCode) {

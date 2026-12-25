@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -11,6 +11,8 @@
   <ItemGroup>
     <PackageReference Include="PhotinoX" Version="5.8.0" />
     <ProjectReference Include="..\..\McpHost\McpHost.csproj" />
+    <ProjectReference Include="..\..\Shared\Shared.csproj" />
+    <ProjectReference Include="..\..\ToolCore\ToolCore.csproj" />
   </ItemGroup>
 
   <ItemGroup>
