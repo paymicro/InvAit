@@ -435,6 +435,32 @@ public class AfSubAgentOrchestratorLoopTests
         Assert.All(branch.GetMessages(), m => Assert.False(m.IsStreaming));
     }
 
+    [Fact(Timeout = 30000)]
+    public async Task Branch_CancelledBeforeFirstToken_LeavesNoEmptyBubble()
+    {
+        // The branch bubble is added EAGERLY (it hosts the wait-for-first-token badge), so a turn
+        // abandoned before its first payload has to be REMOVED, not merely closed: an empty
+        // assistant turn is unusable context and a frozen bubble on screen. Lazy materialization
+        // used to hold this invariant for free.
+        using var cts = new CancellationTokenSource();
+
+        using var chat = CreateChat((_, ct) => CancelBeforeFirstPayloadScript(cts, ct));
+
+        var orchestrator = CreateOrchestrator(chat.Service);
+        var toolCall = CreateDelegateTaskCall();
+
+        await orchestrator.ExecuteAsync(Args, toolCall, cts.Token);
+
+        var branch = Assert.Single(toolCall.SubAgents!);
+        Assert.Equal(SubAgentStatus.Cancelled, branch.Status);
+
+        Assert.DoesNotContain(branch.GetMessages(),
+            m => m.Role == ChatMessageRole.Assistant
+                 && string.IsNullOrWhiteSpace(m.Content)
+                 && string.IsNullOrWhiteSpace(m.ReasoningContent)
+                 && m.ToolCalls is not { Count: > 0 });
+    }
+
     /// <summary>
     /// The UI's Cancel button cancels the same linked source the TIME LIMIT uses, so the reason has
     /// to be told apart: a limit stop is a COMPLETED branch with a sentence about the limit, this is
@@ -612,6 +638,18 @@ public class AfSubAgentOrchestratorLoopTests
         yield return Upd.Text("Hello world!");
         await cts.CancelAsync();
         cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>Cancels the run before the turn produces a single update.</summary>
+    private static async IAsyncEnumerable<ChatResponseUpdate> CancelBeforeFirstPayloadScript(
+        CancellationTokenSource cts, CancellationToken cancellationToken)
+    {
+        await Task.Yield();
+        await cts.CancelAsync();
+        cancellationToken.ThrowIfCancellationRequested();
+#pragma warning disable CS0162 // Unreachable: keeps this method an async iterator.
+        yield break;
+#pragma warning restore CS0162
     }
 
     /// <summary>Turn 1 produces two calls and completes; the batch is interrupted later.</summary>

@@ -445,6 +445,37 @@ public class ChatMessageViewTests : BunitContext
         Assert.Throws<ElementNotFoundException>(() => cut.Find(".rz-chat-message-streaming-icon"));
     }
 
+    [Fact]
+    public void ShouldRenderFirstTokenWaitBadge_ForEmptyStreamingBubble()
+    {
+        // The bubble exists from the moment the request goes out, and until the provider's first
+        // byte the wait badge is the only feedback that the run is alive.
+        var message = VisualChatMessage.CreateStreaming();
+
+        var cut = Render<ChatMessageView>(parameters => parameters
+            .Add(p => p.Message, message));
+
+        Assert.NotEmpty(cut.FindAll(".first-token-wait-badge"));
+        // The dots and the badge share ONE row: the container is a grid, so a second child would
+        // be pushed onto its own line.
+        var row = cut.Find(".rz-chat-message-streaming-row");
+        Assert.NotNull(row);
+        Assert.NotEmpty(row.QuerySelectorAll(".rz-chat-message-streaming-icon"));
+    }
+
+    [Fact]
+    public void ShouldNotRenderFirstTokenWaitBadge_OnceContentArrived()
+    {
+        var message = VisualChatMessage.CreateStreaming("Hello");
+
+        var cut = Render<ChatMessageView>(parameters => parameters
+            .Add(p => p.Message, message));
+
+        Assert.Empty(cut.FindAll(".first-token-wait-badge"));
+        // The dots stay: the turn is still streaming.
+        Assert.NotEmpty(cut.FindAll(".rz-chat-message-streaming-icon"));
+    }
+
     #endregion
 
     #region Retry Tests

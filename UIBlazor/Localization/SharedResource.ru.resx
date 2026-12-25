@@ -408,6 +408,9 @@
   <data name="FirstToken" xml:space="preserve">
     <value>Первый токен</value>
   </data>
+  <data name="AwaitingFirstToken" xml:space="preserve">
+    <value>Ожидание первого токена</value>
+  </data>
   <data name="Generated" xml:space="preserve">
     <value>Сгенерировано</value>
   </data>

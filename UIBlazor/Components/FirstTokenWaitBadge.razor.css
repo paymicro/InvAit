@@ -1,0 +1,17 @@
+/* Wait-for-first-token badge: counts UP from the moment the request went out, until the bubble
+   gets its first payload. Same layout as the tool clock badges, so the two read as one family;
+   the digits must not jitter, hence tabular-nums.
+
+   The rules hang off the WRAPPER, not off the badge: a scope attribute lands only on elements
+   this component renders itself, and the badge's span belongs to RadzenBadge - a plain
+   `.first-token-wait-badge[b-xxx]` would never match it. */
+.first-token-wait-wrapper ::deep .first-token-wait-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    opacity: 0.7;
+}

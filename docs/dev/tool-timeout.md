@@ -157,7 +157,7 @@ its own limit and the tool timeout of the delegating call would describe a clock
 value produces no countdown anywhere — the progress line is not rendered for this tool, and the result
 header only reports the measured duration — so a branch's remaining time is the
 `SubAgentTimeBadge` in the branch header, not a tool badge. The m:ss digits of both come from
-`Utils/ClockText` ([render-performance.md](render-performance.md#the-two-shared-clocks)).
+`Utils/ClockText` ([render-performance.md](render-performance.md#the-two-shared-clocks-and-the-three-badges-built-on-them)).
 
 ## Accepted limitation
 

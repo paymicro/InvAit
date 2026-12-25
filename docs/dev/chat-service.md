@@ -100,8 +100,8 @@ user action. The retry is bounded and backed off (750 ms → 12 s, `MaxSaveRetri
 permanently broken storage must not turn the pump into a busy loop. A successful write or a real
 mutation resets the streak.
 
-`LoadSessionAsync` also runs `PurgeLegacyEmptyTurns`, so a session written before the lazy turn
-messages existed is cleaned on the way in. The purge happens in memory only: the cleaned session is
+`LoadSessionAsync` also runs `PurgeLegacyEmptyTurns`, so a session written by a build that left
+empty turn bubbles behind is cleaned on the way in. The purge happens in memory only: the cleaned session is
 persisted by the autosave pump, never by a synchronous full re-serialisation inside the load path.
 A multi-megabyte `setItem` on the single WASM thread was one of the blocking points behind
 `RenderProcessUnresponsive` (see [message-window.md](message-window.md)).

@@ -517,7 +517,20 @@ public partial class AiChat : RadzenComponent
                 // The failure must be visible: the bubble is already in the session and carries
                 // the error text after HandleErrorAsync.
                 if (!await HandleErrorAsync(turnMessage, ex, ++retryCount, runSession, runToken))
+                {
+                    // Terminal, and possibly with nothing to show: the bubble was added eagerly, so
+                    // an attempt that produced no payload (cancelled during the countdown, budget
+                    // spent on a permanent failure) has to be taken back - an empty assistant turn
+                    // is unusable context and a frozen bubble on screen. When the budget ran out
+                    // HandleErrorAsync wrote the error text, so the bubble stays.
+                    if (!HasPayload(turnMessage))
+                    {
+                        runSession.RemoveMessage(turnMessage.Id);
+                        await InvokeAsync(StateHasChanged);
+                    }
+
                     return null;
+                }
 
                 // HandleErrorAsync removed the partial turn from the session: retry the SAME
                 // turn with a FRESH message (reusing the object would duplicate its content).

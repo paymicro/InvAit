@@ -934,6 +934,32 @@ public class SubAgentViewTests : BunitContext
         Assert.Contains("Let me think about this problem", cut.Markup);
     }
 
+    [Fact]
+    public void ShouldRenderFirstTokenWaitBadge_ForEmptyStreamingBranchTurn()
+    {
+        // The branch bubble is added EAGERLY (before the first token), so the wait badge has
+        // somewhere to live: without it a branch whose provider is slow looks hung.
+        var subAgent = CreateSubAgent(SubAgentStatus.Running, isExpanded: true);
+        subAgent.AddMessage(VisualChatMessage.CreateStreaming());
+
+        var cut = Render<SubAgentView>(parameters => parameters
+            .Add(p => p.SubAgent, subAgent));
+
+        Assert.NotEmpty(cut.FindAll(".subagent-message-content .first-token-wait-badge"));
+    }
+
+    [Fact]
+    public void ShouldNotRenderFirstTokenWaitBadge_OnceBranchTurnHasContent()
+    {
+        var subAgent = CreateSubAgent(SubAgentStatus.Running, isExpanded: true);
+        subAgent.AddMessage(VisualChatMessage.CreateStreaming("sub-agent answer"));
+
+        var cut = Render<SubAgentView>(parameters => parameters
+            .Add(p => p.SubAgent, subAgent));
+
+        Assert.Empty(cut.FindAll(".first-token-wait-badge"));
+    }
+
     #endregion
 
     #region Expanded Content - Tool Calls Tests

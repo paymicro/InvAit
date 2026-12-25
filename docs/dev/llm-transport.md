@@ -245,10 +245,10 @@ Four properties are load-bearing:
 - **Reasoning counts as payload.** A turn that produced only `reasoning_content` is NOT empty: a
   reasoning model legitimately answers that way, and retrying it would burn the whole budget on a
   success.
-- **The empty attempt leaves no turn behind.** It never entered the branch history (the message is
-  materialized on the first payload) or was removed before the retry (main agent), and the technical
-  note is `IsTechnical` — invisible to `BuildWire`, to the compression plan and to the token
-  estimate.
+- **The empty attempt leaves no turn behind.** Both loops add the bubble eagerly and REMOVE it when
+  the turn ends without payload (before a retry, when the budget is spent, and on cancellation before
+  the first token), and the technical note is `IsTechnical` — invisible to `BuildWire`, to the
+  compression plan and to the token estimate.
 - **Whitespace is emptiness.** `HasPayload` uses `IsNullOrWhiteSpace`, the same rule
   `ConversationSession.IsEmptyAssistant` applies when it filters the wire. A turn that streamed only
   a newline must be retried, not accepted and then dropped from the next request.

@@ -408,6 +408,9 @@
   <data name="FirstToken" xml:space="preserve">
     <value>First token</value>
   </data>
+  <data name="AwaitingFirstToken" xml:space="preserve">
+    <value>Waiting for the first token</value>
+  </data>
   <data name="Generated" xml:space="preserve">
     <value>Generated</value>
   </data>

@@ -106,6 +106,15 @@ namespace UIBlazor.Localization {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Waiting for the first token.
+        /// </summary>
+        public static string AwaitingFirstToken {
+            get {
+                return ResourceManager.GetString("AwaitingFirstToken", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to Auto-scroll to bottom on overflow.
         /// </summary>
         public static string AutoScrollOnOverflow {

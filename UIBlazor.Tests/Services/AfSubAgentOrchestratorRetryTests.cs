@@ -151,6 +151,15 @@ public class AfSubAgentOrchestratorRetryTests
         // No retry badge was ever armed for a failure that was not going to be retried.
         Assert.False(branch.IsRetrying);
         Assert.Equal(0, branch.RetryAttempt);
+
+        // The bubble is added eagerly (it hosts the wait-for-first-token badge), so an attempt that
+        // produced nothing has to be taken back: an empty assistant turn is unusable context and a
+        // frozen bubble on screen.
+        Assert.DoesNotContain(branch.GetMessages(),
+            m => m.Role == ChatMessageRole.Assistant
+                 && string.IsNullOrWhiteSpace(m.Content)
+                 && string.IsNullOrWhiteSpace(m.ReasoningContent)
+                 && m.ToolCalls is not { Count: > 0 });
     }
 
     /// <summary>
@@ -187,7 +196,7 @@ public class AfSubAgentOrchestratorRetryTests
         Assert.Equal(3, branch.MaxRetryAttempts);
         Assert.Equal(2, branch.RetryAttempt);
 
-        // An empty turn never materializes, so no empty assistant turn has to be carried by the next
+        // An empty turn leaves no trace, so no empty assistant turn has to be carried by the next
         // request.
         Assert.DoesNotContain(branch.GetMessages(),
             m => m.Role == ChatMessageRole.Assistant

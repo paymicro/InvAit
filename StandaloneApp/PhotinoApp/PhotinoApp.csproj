@@ -19,7 +19,7 @@
 
   <ItemGroup>
     <!-- Указываем относительный путь к исходной папке wwwroot -->
-    <Content Include="..\..\InvAit\UI\wwwroot\**\*.*">
+    <Content Include="..\..\InvAit\UI\wwwroot\**\*.*" Visible="false">
       <!-- Куда положить файлы в выходной папке (bin/.../UI/wwwroot) -->
       <Link>UI\wwwroot\%(RecursiveDir)%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

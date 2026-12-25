@@ -147,6 +147,48 @@ public class AfSubAgentOrchestratorStreamingTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_BeforeFirstToken_BranchAlreadyHasEmptyStreamingBubble()
+    {
+        // The branch bubble is added EAGERLY, like the main agent's: it hosts the wait-for-first-token
+        // badge, and a branch that shows nothing until the provider's first byte looks hung.
+        SubAgentMessage? branch = null;
+        var sawWaitingBubble = false;
+
+        using var chatService = ScriptedChatService.Create(Turns.ReasoningThenText(
+            reasoning: "thinking hard",
+            content: "sub-agent answer",
+            // Nothing of the reasoning update is applied yet: the turn is out, the answer is not in.
+            onBeforeReasoning: () =>
+            {
+                sawWaitingBubble = branch!.GetMessages()
+                    .Any(m => m.Role == ChatMessageRole.Assistant && m.IsAwaitingFirstToken);
+                return Task.CompletedTask;
+            },
+            onReasoningApplied: () => Task.CompletedTask));
+
+        var orchestrator = CreateOrchestrator(chatService.Service);
+        var toolCall = new ToolCall
+        {
+            Id = "tc-1",
+            Function = new ToolCallFunction { Name = BuiltInToolEnum.DelegateTask }
+        };
+
+        toolCall.SubAgentsChanged += () => branch ??= toolCall.SubAgents![0];
+
+        await orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
+
+        Assert.True(sawWaitingBubble,
+            "the branch must hold an empty streaming assistant bubble before the first payload");
+
+        // ...and the wait ends with the payload: no empty turn survives the run.
+        Assert.DoesNotContain(branch!.GetMessages(),
+            m => m.Role == ChatMessageRole.Assistant
+                 && string.IsNullOrWhiteSpace(m.Content)
+                 && string.IsNullOrWhiteSpace(m.ReasoningContent)
+                 && m.ToolCalls is not { Count: > 0 });
+    }
+
+    [Fact]
     public async Task ExecuteAsync_MultiTask_FirstFinishedBranchGetsTerminalStatusImmediately()
     {
         // Regression: with several parallel branches, a branch that finishes first

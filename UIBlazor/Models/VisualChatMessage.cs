@@ -57,6 +57,34 @@ public class VisualChatMessage
     public bool IsStreaming { get; set; }
 
     /// <summary>
+    /// When the request that produces this message was issued, stamped by
+    /// <see cref="CreateStreaming"/> - the moment the bubble appears, which is the moment the wait
+    /// for the first token starts.
+    /// <para>
+    /// Not serialized: a reloaded session has no wait to measure, and a stale stamp would draw a
+    /// clock on a message that is not streaming.
+    /// </para>
+    /// </summary>
+    [JsonIgnore]
+    public DateTime? FirstTokenWaitStartedAtUtc { get; set; }
+
+    /// <summary>
+    /// True while the bubble is on screen with nothing in it yet: the request is out, the first
+    /// token has not arrived. This is the window the wait badge counts.
+    /// <para>
+    /// Derived from <see cref="ConversationSession.IsEmptyAssistant"/> instead of a second copy of
+    /// the "carries nothing" rule, so the badge cannot disagree with the wire filter about what an
+    /// empty turn is. A retry is excluded: the retry countdown is already on screen, and two clocks
+    /// counting the same wait would contradict each other. That guard is the MAIN agent's - a branch
+    /// arms its countdown on <see cref="SubAgentMessage"/> and discards the turn before the backoff,
+    /// so there is no bubble to badge there.
+    /// </para>
+    /// </summary>
+    [JsonIgnore]
+    public bool IsAwaitingFirstToken
+        => IsStreaming && !IsRetrying && ConversationSession.IsEmptyAssistant(this);
+
+    /// <summary>
     /// User interject message added to a running sub-agent branch ("write to the branch
     /// while it works"). SubAgentView renders interjects as compact user bubbles while the
     /// initial task message (also Role=User) stays hidden — it duplicates the header task.
@@ -199,7 +227,11 @@ public class VisualChatMessage
         Role = ChatMessageRole.Assistant,
         IsStreaming = true,
         IsExpanded = true,
-        Content = initialContent
+        Content = initialContent,
+        // The wait for the first token starts HERE: the bubble exists from the moment the request
+        // goes out, so the stamp cannot be taken later without losing the seconds that matter most
+        // (a provider that takes 20 s to answer its first byte).
+        FirstTokenWaitStartedAtUtc = DateTime.UtcNow
     };
 
     /// <summary>

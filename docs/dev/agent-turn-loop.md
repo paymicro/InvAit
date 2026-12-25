@@ -96,14 +96,21 @@ and not a countdown that has nothing left to count.
 stamps final timings on cancellation and on failure, not only on success. A message left streaming
 is filtered out of `BuildWire` and stays on screen as a frozen bubble.
 
-**The per-turn message is created lazily — in the BRANCH only.** A branch turn enters the branch
-history on the first payload (`Materialize`), so a turn that produces nothing leaves no bubble and
-"no output" needs no placeholder and no flag to hide it
-([session-and-context.md](session-and-context.md#empty-assistant-turns)). The main agent is the
-opposite on purpose: its bubble is added EAGERLY, before the first token, because it is the only
-feedback that the run started and the only place the Cancel button and the retry countdown can live.
-What the two share is the removal: a turn that ends without payload is deleted again (branch: never
-entered; main agent: `RemoveMessage`), so neither loop can persist an empty assistant turn.
+**The per-turn message is created eagerly in BOTH loops.** The bubble exists from the moment the
+request goes out: it is the feedback that the run started, it hosts the Cancel button and the retry
+countdown (main agent) and the wait-for-first-token badge (both), and a provider can take twenty
+seconds before its first byte — a lazily added bubble left the run looking hung for that whole time.
+The empty turn is still impossible to persist: a turn that ends without payload is REMOVED again
+(`Discard` in the branch, `RemoveMessage` in the main agent), so neither loop can leave an empty
+assistant turn in the wire or on screen. `CollectVisibleForWire` drops any empty assistant message
+regardless of who created it.
+
+The branch used to materialize its turn LAZILY, on the first payload, and that was the whole of the
+invariant. With an eager bubble the invariant has to be enforced by removal on every path that ends
+a turn without payload: the silent-model path, the retry path, AND cancellation before the first
+token — the last one is easy to miss, because `ProcessStreamAsync` closes the message in its own
+`finally`, so the run-level cleanup can no longer tell an abandoned empty bubble from a finished
+one.
 
 **A turn that produces nothing is an ATTEMPT, not an answer.** No content, no reasoning and no tool
 call means the model answered with nothing — providers do that (an empty `delta` with

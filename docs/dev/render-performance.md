@@ -127,23 +127,34 @@ Two rules follow:
   pass: the reveal test now also asserts `focusSubAgentInput` was invoked once with the branch id,
   so removing the focus call fails the test instead of leaving an unused handler behind.
 
-## The two shared clocks
+## The two shared clocks and the three badges built on them
 
-`ToolTimeoutBadge` and `SubAgentTimeBadge` answer different questions — time LEFT before a tool is
-killed versus time SPENT against a branch limit — so they stay two components. What they share has
-exactly one home each:
+`ToolTimeoutBadge`, `SubAgentTimeBadge` and `FirstTokenWaitBadge` answer different questions — time
+LEFT before a tool is killed, time SPENT against a branch limit, and how long the bubble has been
+waiting for its first token — so they stay three components. What they share has exactly one home
+each:
 
 - **`Utils/ClockText.Format`** — the m:ss digits. Two copies would round differently (ceil for a
   countdown, round for a measurement) and the same second would read as two different quantities in
   two badges sitting next to each other.
 - **`Utils/TickingClock`** — an interval plus "re-render only when the string changed". The snapshot
   it compares must encode EVERYTHING the badge shows, style flags included: a countdown frozen at
-  `0:00` keeps the same digits while the badge turns red. Its callback is wrapped like its snapshot,
-  because a throw on a thread-pool thread does not fail a render — it takes the runtime down.
+  `0:00` keeps the same digits while the badge turns red, and a wait badge whose first token lands
+  inside the same rounded second keeps the same digits while it must disappear. Its callback is
+  wrapped like its snapshot, because a throw on a thread-pool thread does not fail a render — it
+  takes the runtime down.
 
-Neither component inherits `ThrottledComponentBase`: the subclassing gate is driven by
+None of the three inherits `ThrottledComponentBase`: the subclassing gate is driven by
 `HasChanges`, and a clock that must tick while the rest of the block is idle cannot live behind a
-verdict about the model.
+verdict about the model. That is also why the wait badge owns its ticker instead of being driven by
+`ChatMessageView` / `SubAgentView`: those repaint on message EVENTS, and there are none while the
+model is silent — exactly the situation the badge exists for.
+
+The wait badge is the one clock whose VALUE is not a duration of something that happened: it counts
+up from `VisualChatMessage.FirstTokenWaitStartedAtUtc` (stamped by `CreateStreaming`) and is shown
+only while `IsAwaitingFirstToken` holds — streaming, not retrying, and carrying nothing yet
+(`ConversationSession.IsEmptyAssistant`, the same rule the wire filter uses). The first payload ends
+it, and the component is disposed with the badge.
 
 ## A collapsed `Details` is not in the DOM
 

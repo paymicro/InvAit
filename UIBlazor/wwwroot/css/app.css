@@ -99,6 +99,17 @@ code.hljs {
     animation: chat-message-in 0.28s ease-out both;
 }
 
+/* The streaming dots and the wait-for-first-token badge in ONE row. The container is a grid
+   (grid-area: 1/1 for the content wrapper), so a second child would land on its own line.
+   Shared by ChatMessageView and SubAgentView, which is why it lives here and not in a scoped
+   stylesheet: a scope attribute belongs to ONE component. The badge's own look is scoped to
+   FirstTokenWaitBadge.razor.css. */
+.rz-chat-message-streaming-row {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
 @keyframes chat-message-in {
     from {
         opacity: 0;

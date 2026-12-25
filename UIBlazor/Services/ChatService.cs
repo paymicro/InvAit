@@ -1082,8 +1082,8 @@ public class ChatService(
 
         // Legacy cleanup at the load boundary: sessions written before the turn loop owned the
         // turn messages carry "empty turn" bubbles (eager onNewTurn placeholders). They must not
-        // render and must not reach the model - new turns are created lazily, so nothing
-        // recreates them.
+        // render and must not reach the model - both loops remove a turn that ends without payload,
+        // so nothing recreates them.
         var purged = loaded.PurgeLegacyEmptyTurns();
         if (purged > 0)
             logger.LogInformation("Removed {Count} legacy empty-turn message(s) from session {Id}.", purged, id);

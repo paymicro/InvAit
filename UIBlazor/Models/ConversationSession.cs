@@ -389,9 +389,10 @@ public class ConversationSession : BaseOptions
     /// Removes the EMPTY assistant bubbles of a session loaded from storage.
     /// <para>
     /// Older builds created an assistant message eagerly at every turn boundary and, when no
-    /// payload arrived, left it in the history; turns are created lazily today (the bubble enters
-    /// the history on the first payload), so nothing recreates them — but old sessions still carry
-    /// them, and a reloaded session must neither render nor send such a bubble.
+    /// payload arrived, left it in the history; both loops now REMOVE such a turn again (see
+    /// <c>AIChat.RunSingleTurnAsync</c> and <c>AfSubAgentOrchestrator.RunBranchTurnAsync</c>), so
+    /// nothing recreates them — but old sessions still carry them, and a reloaded session must
+    /// neither render nor send such a bubble.
     /// </para>
     /// <para>
     /// The heuristic is content-based on purpose: an assistant turn with no text, no reasoning and

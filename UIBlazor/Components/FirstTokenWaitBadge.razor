@@ -1,0 +1,115 @@
+@implements IDisposable
+
+@*
+    The wait badge of an assistant bubble: "0:07" counting UP from the moment the request went out,
+    shown only while the bubble is still EMPTY (no text, no reasoning, no tool calls yet). It answers
+    "is this thing alive?" during the seconds a provider needs before its first byte - the one window
+    where the transcript otherwise shows nothing but the pulsing "..." and the run looks hung.
+
+    Why it is NOT ToolTimeoutBadge: that one is bound to a ToolCall and counts DOWN to a kill
+    ("4:58", turning red at zero). Here there is no limit to count against - a provider may take
+    twenty seconds and be perfectly healthy - so the badge only reports how long the wait has been.
+    What the two DO share is the ticker (UIBlazor.Utils.TickingClock: an interval plus "re-render only
+    if the string changed") and the m:ss formatting (ClockText) - those have one home each.
+
+    Why the ticker lives HERE and not in the bubble: ChatMessageView repaints on message EVENTS
+    (tokens, tool calls), and there are none while the model is silent - exactly the situation this
+    badge exists for. A clock driven by the parent would freeze at 0:00.
+
+    The value comes from the MODEL (FirstTokenWaitStartedAtUtc, stamped by CreateStreaming), so it
+    survives a re-render and a re-created component, and the first payload ends it: the parent drops
+    the badge (IsAwaitingFirstToken goes false) and the clock is disposed with the component.
+*@
+
+@if (ShowBadge)
+{
+    @* The wrapper exists for the SCOPED stylesheet: a scope attribute lands only on elements this
+       component renders itself, and the badge's own span belongs to RadzenBadge - so the rules
+       reach it through ::deep from here. *@
+    <span class="first-token-wait-wrapper">
+        <RadzenBadge class="first-token-wait-badge" BadgeStyle="BadgeStyle.Light" Variant="Variant.Text"
+                     title="@SharedResource.AwaitingFirstToken">
+            <i class="fa-regular fa-clock"></i> @Text
+        </RadzenBadge>
+    </span>
+}
+
+@code {
+    /// <summary>Tick interval: ~1 fps is enough for an m:ss display.</summary>
+    private static readonly TimeSpan TickInterval = TimeSpan.FromSeconds(1);
+
+    /// <summary>The assistant message whose wait for the first token is displayed.</summary>
+    [Parameter] public VisualChatMessage Message { get; set; } = null!;
+
+    private TickingClock? _clock;
+    private VisualChatMessage? _observedMessage;
+
+    protected override void OnParametersSet()
+    {
+        // Message is a mutable reference, and the branch history mutates under the view (a turn is
+        // removed from the middle), so Blazor may reuse this component for ANOTHER message. Only a
+        // genuinely different instance resets the state: the ticker caches the last snapshot, and a
+        // stale cache would suppress the render that shows the new message's wait.
+        if (!ReferenceEquals(_observedMessage, Message))
+        {
+            _observedMessage = Message;
+            _clock?.Stop();
+        }
+
+        _clock ??= new TickingClock(TickInterval, Snapshot, Render);
+
+        // The clock runs only while the wait is on: a bubble that already carries a token keeps the
+        // measurement on the model and stops ticking.
+        if (ShowBadge)
+            _clock.Start();
+        else
+            _clock.Stop();
+    }
+
+    /// <summary>
+    /// The badge is visible for an EMPTY streaming bubble with a stamp. Without the stamp there is
+    /// nothing to measure from (a message that was never created by <c>CreateStreaming</c>).
+    /// </summary>
+    private bool ShowBadge
+        => Message.IsAwaitingFirstToken && Message.FirstTokenWaitStartedAtUtc is not null;
+
+    /// <summary>How long the wait has been running, e.g. "0:07".</summary>
+    private string Text => ClockText.Format(ElapsedMs);
+
+    private double ElapsedMs
+        => Message.FirstTokenWaitStartedAtUtc is { } startedAt
+            ? (DateTime.UtcNow - startedAt).TotalMilliseconds
+            : 0;
+
+    /// <summary>
+    /// Everything this badge shows - the clock compares it against what is on screen. The visible
+    /// flag is part of it: the first token arrives inside the same rounded second often enough, and
+    /// a snapshot of the digits alone would then never fire the callback that stops the ticker,
+    /// leaving a 1 Hz timer (and the whole message graph it references) alive for the rest of the chat.
+    /// </summary>
+    private string Snapshot() => $"{Text}|{ShowBadge}";
+
+    private void Render()
+    {
+        // The first token arrives through the MODEL, not through the parameters: the parent passes
+        // the same message reference for the whole life of the bubble, so OnParametersSet is not
+        // guaranteed to run again. Without this line a finished wait keeps a 1 Hz timer alive.
+        if (!ShowBadge)
+            _clock?.Stop();
+
+        try
+        {
+            _ = InvokeAsync(StateHasChanged);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Component removed between the tick and the dispatch.
+        }
+        catch (InvalidOperationException)
+        {
+            // Renderer already detached (Dispose raced the tick) - nothing to render.
+        }
+    }
+
+    public void Dispose() => _clock?.Dispose();
+}

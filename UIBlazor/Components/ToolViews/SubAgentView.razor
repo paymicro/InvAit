@@ -87,6 +87,17 @@
                     else if (msg.Role is ChatMessageRole.Assistant)
                     {
                         <div class="subagent-message-content">
+                            @* The wait badge and the pulsing dots are the ONLY feedback while the branch's
+                               provider has not sent its first byte: the branch bubble is added eagerly for
+                               exactly this reason, and without them an empty bubble reads as "hung".
+                               Same row as the main agent's bubble (ChatMessageView). *@
+                            @if (msg.IsAwaitingFirstToken)
+                            {
+                                <div class="rz-chat-message-streaming-row">
+                                    <RadzenIcon Icon="more_horiz" class="rz-chat-message-streaming-icon" />
+                                    <FirstTokenWaitBadge Message="@msg" />
+                                </div>
+                            }
                             @if (!string.IsNullOrEmpty(msg.ReasoningContent))
                             {
                                 <Details Text="@SharedResource.Thinking" Icon="fa-solid fa-lightbulb" class="reasoning-details"

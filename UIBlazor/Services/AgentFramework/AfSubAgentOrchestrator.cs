@@ -307,7 +307,7 @@ public sealed class AfSubAgentOrchestrator(
     /// </para>
     /// <para>
     /// Deltas stream into the branch's <see cref="SubAgentMessage"/> (one VisualChatMessage per
-    /// assistant turn, created lazily on the first payload). The resulting text lands on the
+    /// assistant turn, added eagerly before the first token). The resulting text lands on the
     /// ticket for <see cref="ComposeResult"/>.
     /// </para>
     /// </summary>
@@ -530,7 +530,10 @@ public sealed class AfSubAgentOrchestrator(
             handler.CancelPendingApprovals();
 
             // A turn may be abandoned mid-stream (cancellation, exhausted retries): close it,
-            // otherwise it stays a frozen bubble in SubAgentView forever.
+            // otherwise it stays a frozen bubble in SubAgentView forever. A turn abandoned before
+            // its first payload is already gone - RunBranchTurnAsync removes it, because
+            // ProcessStreamAsync closes the message in its own finally and this loop could no
+            // longer tell an abandoned empty bubble from a finished one.
             foreach (var message in subAgent.GetMessages())
             {
                 if (!message.IsStreaming)
@@ -557,10 +560,11 @@ public sealed class AfSubAgentOrchestrator(
     /// <summary>
     /// Streams exactly ONE branch turn into its own message and returns that message.
     /// <para>
-    /// The turn message is created LAZILY: the object exists from the start (it is the stream
-    /// target and the message excluded from its own request by reference), but it enters the
-    /// branch history on the FIRST payload. A turn that ends without payload therefore leaves
-    /// nothing behind - no empty bubble and no empty assistant turn in the next request.
+    /// The turn message is added EAGERLY, like the main agent's bubble: it is the only feedback
+    /// that the branch is working, and it hosts the wait-for-first-token badge. A provider can take
+    /// twenty seconds before its first byte, and until then a lazily added bubble left the branch
+    /// looking hung. The empty turn is still impossible to persist: a turn that ends without
+    /// payload is REMOVED again (see <c>Discard</c>), so neither the wire nor the screen keeps it.
     /// </para>
     /// <para>
     /// Retries happen HERE, around one turn, and share the RUN-level counter: a branch may
@@ -576,15 +580,19 @@ public sealed class AfSubAgentOrchestrator(
         while (true)
         {
             var turn = VisualChatMessage.CreateStreaming();
-            var materialized = false;
 
-            // The ONLY place the turn message enters the branch history.
-            void Materialize()
+            // Eager, not on-first-token: the bubble carries the wait badge, and a branch that shows
+            // nothing until the provider's first byte looks hung for however long that takes.
+            run.SubAgent.AddMessage(turn);
+            run.SubAgent.NotifyStateChanged();
+
+            // Drops the turn from the history: the session BY ID first (the mirror removal below
+            // then becomes a no-op for the session), then the UI copy. Reusing the object would
+            // duplicate its content; keeping it would poison the next request.
+            void Discard()
             {
-                if (materialized || !HasPayload(turn))
-                    return;
-                materialized = true;
-                run.SubAgent.AddMessage(turn);
+                run.Session.RemoveMessage(turn.Id);
+                run.SubAgent.RemoveMessage(turn);
                 run.SubAgent.NotifyStateChanged();
             }
 
@@ -598,7 +606,6 @@ public sealed class AfSubAgentOrchestrator(
                         // Same objects: the results render live on this turn message.
                         turn.ToolCalls = toolCalls;
                         run.Touch(turn);
-                        Materialize();
                     },
                     onStateChange: () =>
                     {
@@ -607,7 +614,6 @@ public sealed class AfSubAgentOrchestrator(
                         // Revision does not grow and SubAgentView skips the render, leaving the
                         // thinking block frozen while it streams.
                         run.Touch(turn);
-                        Materialize();
                     },
                     capture,
                     run.Token).ConfigureAwait(false);
@@ -617,8 +623,10 @@ public sealed class AfSubAgentOrchestrator(
 
                 if (!HasPayload(turn))
                 {
-                    // Silent model: an ATTEMPT, not an answer. The turn never materialized, so the
-                    // history holds no trace of it - only budget is spent.
+                    // Silent model: an ATTEMPT, not an answer. The turn leaves no trace in the
+                    // history - only budget is spent.
+                    Discard();
+
                     if (await TrySpendRetryAttemptAsync(run, failure: null).ConfigureAwait(false))
                         continue;
 
@@ -631,19 +639,13 @@ public sealed class AfSubAgentOrchestrator(
                     return turn;
                 }
 
-                Materialize();
                 turn.IsShouldRender = true;
                 run.SubAgent.NotifyStateChanged();
                 return turn;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // The failure must be visible: materialize the message that carries it.
-                if (!materialized)
-                {
-                    materialized = true;
-                    run.SubAgent.AddMessage(turn);
-                }
+                // The failure must be visible: the bubble that carries it is already in the history.
 
                 // Only a failure that can succeed on a repeat may spend the budget: a wrong API
                 // key or a rejected request answers identically ten times, and a non-LlmApiException
@@ -651,21 +653,53 @@ public sealed class AfSubAgentOrchestrator(
                 // parent agent's fallback instead of burning them on a certain failure.
                 var retryable = ex is LlmApiException { IsRetryable: true };
 
-                if (!retryable || !await TrySpendRetryAttemptAsync(run, ex).ConfigureAwait(false))
+                var retry = false;
+                if (retryable)
                 {
-                    // Retry budget of the WHOLE run exhausted (or spent needlessly): the outer
-                    // catch records the branch failure. Tool calls of the abandoned turn still
-                    // need an answer, otherwise the wire history has assistant(tool_calls)
-                    // without results.
+                    try
+                    {
+                        retry = await TrySpendRetryAttemptAsync(run, ex).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // Cancelled while waiting out the backoff (the pause gate or the countdown):
+                        // this catch block is OUTSIDE the OCE handler below, so the empty bubble has
+                        // to be taken back here.
+                        if (!HasPayload(turn))
+                            Discard();
+                        throw;
+                    }
+                }
+
+                if (!retry)
+                {
+                    // Terminal: a failure that cannot succeed on a repeat (a wrong API key, a
+                    // rejected request, a bug of ours) or the retry budget of the WHOLE run spent.
+                    // The outer catch records the branch failure. The bubble was added eagerly, so
+                    // an attempt that produced no payload has to be taken back - an empty assistant
+                    // turn is unusable context and a frozen bubble on screen. Tool calls of the
+                    // abandoned turn still need an answer, otherwise the wire history has
+                    // assistant(tool_calls) without results.
+                    if (!HasPayload(turn))
+                        Discard();
                     EnsureToolResults(turn.ToolCalls);
                     throw;
                 }
 
-                // Drop the failed turn: the session BY ID first (the mirror removal below then
-                // becomes a no-op for the session), then the UI copy. Reusing the object would
-                // duplicate its content; keeping it would poison the next request.
-                run.Session.RemoveMessage(turn.Id);
-                run.SubAgent.RemoveMessage(turn);
+                Discard();
+            }
+            catch (OperationCanceledException)
+            {
+                // Cancelled before the first payload (the user's Cancel, the time limit, a root
+                // cancel): the bubble was added eagerly, so it has to be taken back explicitly.
+                // ProcessStreamAsync has already closed it in its own finally, which is why the
+                // run-level cleanup cannot recognise it any more - and an empty assistant turn is
+                // unusable context and a frozen bubble on screen. A turn that DID produce something
+                // stays: the partial answer is worth keeping, and the cleanup closes it.
+                if (!HasPayload(turn))
+                    Discard();
+
+                throw;
             }
         }
     }
