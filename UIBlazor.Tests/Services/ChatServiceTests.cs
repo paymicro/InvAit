@@ -64,7 +64,8 @@ public partial class ChatServiceTests
             new LoggerMock<IChatService>(),
             _toolManagerMock.Object,
             Mock.Of<IContentFilter>(),
-            _commonSettingsProvider.Object);
+            _commonSettingsProvider.Object,
+            Mock.Of<IContextService>());
     }
 
     [Fact]

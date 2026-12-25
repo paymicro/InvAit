@@ -59,7 +59,8 @@ public class ChatServiceCompressionTests
             new LoggerMock<IChatService>(),
             toolManagerMock.Object,
             Mock.Of<IContentFilter>(),
-            _commonSettingsProvider.Object)
+            _commonSettingsProvider.Object,
+            Mock.Of<IContextService>())
         {
             // Compression is driven by the fake gateway; autosave is irrelevant here.
             CompressionGateway = gateway,

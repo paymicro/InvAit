@@ -123,9 +123,6 @@
   <data name="ApproveRequired" xml:space="preserve">
     <value>Approve required</value>
   </data>
-  <data name="CallingTool" xml:space="preserve">
-    <value>Tool</value>
-  </data>
   <data name="Pause" xml:space="preserve">
     <value>Pause</value>
   </data>

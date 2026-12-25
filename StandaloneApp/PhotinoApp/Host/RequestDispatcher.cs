@@ -1,3 +1,4 @@
+using Microsoft.CodeAnalysis.MSBuild;
 using Shared.Contracts;
 using ToolCore;
 
@@ -43,6 +44,7 @@ public sealed class RequestDispatcher
                 BasicEnum.SessionLoad => await Task.Run(() => LoadSessionFile(request.Payload)),
                 BasicEnum.SessionDelete => await Task.Run(() => DeleteSessionFile(request.Payload)),
                 BasicEnum.SessionList => await Task.Run(ListSessionFiles),
+                // TODO Roslyn -> MSBuildWorkspace.Create().OpenSolutionAsync(...)
                 _ => Refuse($"Action '{request.Action}' is not supported by the standalone host yet."),
             };
 

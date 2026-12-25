@@ -83,6 +83,15 @@ run loop would start a second run whose token cancels the first. The branch rout
 kinds through `TrySpendRetryAttemptAsync` (exception, empty turn), so the run-level counter stays
 the only source of truth for how many attempts are left.
 
+**A paused branch does not retry.** The pause gate sits at the loop HEAD, which a retry never
+reaches — the retry re-enters the turn inside `RunBranchTurnAsync` — so `TrySpendRetryAttemptAsync`
+carries TWO gates of its own: one before the attempt is spent (a pause that arrived while the
+failing turn streamed) and one after the backoff, before the next LLM call (a pause that arrived
+during a 429 window, which is minutes long). Without them a paused branch armed the retry badge,
+waited out the backoff and issued the next call anyway — "pause" only meant "no new TURN", not
+"no new LLM call". The badge is disarmed before the second gate, so a paused branch shows `Paused`
+and not a countdown that has nothing left to count.
+
 **A message is closed in `finally`, always.** `ProcessStreamAsync` sets `IsStreaming = false` and
 stamps final timings on cancellation and on failure, not only on success. A message left streaming
 is filtered out of `BuildWire` and stays on screen as a frozen bubble.

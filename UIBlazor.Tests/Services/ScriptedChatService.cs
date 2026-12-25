@@ -141,7 +141,8 @@ internal sealed class ScriptedChatService : IDisposable
             NullLogger<IChatService>.Instance,
             toolManager.Object,
             contentFilter ?? Mock.Of<IContentFilter>(),
-            commonSettings)
+            commonSettings,
+            Mock.Of<IContextService>())
         {
             // Autosave would fire a storage write per mutation; irrelevant to these tests.
             AutosaveDelay = TimeSpan.FromSeconds(30)
@@ -369,6 +370,14 @@ internal sealed class RecordingChatService(IChatService inner) : IChatService
     public Func<SubAgentMessage?>? SubAgentProvider { get; set; }
 
     public ConversationSession Session => inner.Session;
+
+    public string CurrentWorkspace => inner.CurrentWorkspace;
+
+    public event Action? WorkspaceChanged
+    {
+        add => inner.WorkspaceChanged += value;
+        remove => inner.WorkspaceChanged -= value;
+    }
 
     public event PropertyChangedEventHandler? SessionChanged
     {

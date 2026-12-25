@@ -72,7 +72,14 @@ window
      })
     // Обработчик возвращает управление немедленно: разбор и исполнение запроса уходят
     // в Task.Run, ответ приходит отдельным сообщением (см. WebMessageBridge).
-    .RegisterWebMessageReceivedHandler((sender, message) => bridge.OnMessage(message.Message, message.Uri))
+    .RegisterWebMessageReceivedHandler((sender, message) => {
+        bridge.OnMessage(message.Message, message.Uri);
+        // если BasicEnum.UIReady, то выбирать папку для работы
+        // var workspace = window.ShowOpenFolderAsync("Select workspace");
+        // и подгружать Rolsyn если в ней есть sln, slnx или csproj
+        // MSBuildWorkspace.Create().OpenSolutionAsync(...) - для работы поиска по референсам
+        // если папку не выбрали, то не подгружать
+    })
     // Клик по ссылке в ответе модели увёл бы всё окно на внешний сайт — адресной строки и
     // кнопки «назад» здесь нет, вернуть UI можно было бы только перезапуском. Открываем
     // внешние адреса системным браузером, как это делает хост Visual Studio.

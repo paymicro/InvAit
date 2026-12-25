@@ -681,6 +681,13 @@ public sealed class AfSubAgentOrchestrator(
     /// <returns>True to retry; false when the budget is gone (the caller decides how the branch ends).</returns>
     private async Task<bool> TrySpendRetryAttemptAsync(BranchRun run, Exception? failure)
     {
+        // Pause gate #3: BEFORE the attempt is spent. The turn loop's own gate sits at the loop
+        // head, which a RETRY never reaches - the retry re-enters the turn inside
+        // RunBranchTurnAsync - so a branch the user paused while its turn streamed went on to
+        // retry anyway: badge armed, backoff waited, next LLM call issued. "Pause" means "no
+        // further LLM call until resumed", and that has to hold on the retry path too.
+        await run.SubAgent.WaitIfPausedAsync(run.Token).ConfigureAwait(false);
+
         var attempt = ++run.RetriesUsed;
 
         // The last allowed attempt reports the outcome; retrying past it would exceed the budget by
@@ -723,6 +730,12 @@ public sealed class AfSubAgentOrchestrator(
             run.SubAgent.RetryCountdown = 0;
             run.SubAgent.NotifyStateChanged();
         }
+
+        // Pause gate #4: AFTER the backoff, BEFORE the next LLM call. A pause that arrives while
+        // the branch waits out its backoff (a 429 window is minutes long) must hold the retry
+        // back as well. The badge is already disarmed above, so a paused branch shows only
+        // Paused instead of a countdown that has nothing left to count.
+        await run.SubAgent.WaitIfPausedAsync(run.Token).ConfigureAwait(false);
 
         return true;
     }

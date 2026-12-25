@@ -194,7 +194,6 @@ public class ToolCallBlockTests : BunitContext
 
         // Assert
         var header = cut.Find(".tool-call-details .header");
-        Assert.Contains(SharedResource.CallingTool, header.TextContent);
         Assert.Contains("Read Files Display", header.TextContent);
     }
 

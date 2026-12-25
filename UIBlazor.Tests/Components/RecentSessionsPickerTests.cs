@@ -512,4 +512,112 @@ public class RecentSessionsPickerTests : BunitContext
     }
 
     #endregion
+
+    #region Workspace Tests
+
+    private void SetupSessionsWithWorkspaces()
+    {
+        _testSessions[0].Workspace = @"C:\Repo\Current";
+        _testSessions[1].Workspace = @"C:\Repo\Other";
+        _testSessions[2].Workspace = string.Empty;
+        _mockChatService.SetupGet(x => x.CurrentWorkspace).Returns(@"C:\Repo\Current");
+    }
+
+    [Fact]
+    public void ShouldRenderWorkspace_ForEachSession()
+    {
+        // Arrange
+        SetupSessionsWithWorkspaces();
+
+        // Act
+        var cut = Render<RecentSessionsPicker>();
+
+        // Assert - воркспейс и дата живут в одной строке, двумя столбиками
+        var markup = cut.Markup;
+        Assert.Contains(@"C:\Repo\Current", markup);
+        Assert.Contains(@"C:\Repo\Other", markup);
+        Assert.Contains("1/15/2024", markup);
+    }
+
+    [Fact]
+    public void ShouldRenderFullWorkspacePath_AsTitleTooltip()
+    {
+        // Arrange - путь обрезается многоточием, полный — по наведению
+        SetupSessionsWithWorkspaces();
+
+        // Act
+        var cut = Render<RecentSessionsPicker>();
+
+        // Assert
+        var withTitle = cut.FindAll("[title]");
+        Assert.Contains(withTitle, e => e.GetAttribute("title") == @"C:\Repo\Current");
+    }
+
+    [Fact]
+    public void ShouldHighlightCard_OfCurrentWorkspace()
+    {
+        // Arrange
+        SetupSessionsWithWorkspaces();
+
+        // Act
+        var cut = Render<RecentSessionsPicker>();
+
+        // Assert - рамка только у сессии из текущей папки
+        var cards = cut.FindAll(".rz-card");
+        Assert.Contains("border", cards[0].GetAttribute("style"));
+        Assert.DoesNotContain("border", cards[1].GetAttribute("style"));
+        Assert.DoesNotContain("border", cards[2].GetAttribute("style"));
+    }
+
+    [Fact]
+    public void ShouldNotHighlightAnyCard_WhenCurrentWorkspaceIsUnknown()
+    {
+        // Arrange - контекст IDE ещё не пришёл: «неизвестно» не совпадает ни с чем,
+        // иначе подсветились бы все старые сессии сразу
+        SetupSessionsWithWorkspaces();
+        _mockChatService.SetupGet(x => x.CurrentWorkspace).Returns(string.Empty);
+
+        // Act
+        var cut = Render<RecentSessionsPicker>();
+
+        // Assert
+        Assert.All(cut.FindAll(".rz-card"), card =>
+            Assert.DoesNotContain("border", card.GetAttribute("style")));
+    }
+
+    [Fact]
+    public void ShouldNotHighlightCard_WhenWorkspaceIsEmpty()
+    {
+        // Arrange - текущий воркспейс известен, но у сессии его нет: пустой путь не совпадает
+        // ни с чем, даже если текущий воркспейс тоже пуст
+        SetupSessionsWithWorkspaces();
+        _mockChatService.SetupGet(x => x.CurrentWorkspace).Returns(@"C:\Repo\Current");
+
+        // Act
+        var cut = Render<RecentSessionsPicker>();
+
+        // Assert - третья сессия без воркспейса остаётся без рамки
+        Assert.DoesNotContain("border", cut.FindAll(".rz-card")[2].GetAttribute("style"));
+    }
+
+    [Fact]
+    public async Task ShouldReRender_WhenWorkspaceChanges()
+    {
+        // Arrange - список рисуется раньше, чем IDE присылает контекст
+        SetupSessionsWithWorkspaces();
+        _mockChatService.SetupGet(x => x.CurrentWorkspace).Returns(string.Empty);
+        var cut = Render<RecentSessionsPicker>();
+        Assert.All(cut.FindAll(".rz-card"), card =>
+            Assert.DoesNotContain("border", card.GetAttribute("style")));
+
+        // Act - контекст пришёл
+        _mockChatService.SetupGet(x => x.CurrentWorkspace).Returns(@"C:\Repo\Current");
+        await cut.InvokeAsync(() => _mockChatService.Raise(x => x.WorkspaceChanged += null));
+
+        // Assert
+        await cut.WaitForAssertionAsync(() =>
+            Assert.Contains("border", cut.FindAll(".rz-card")[0].GetAttribute("style")));
+    }
+
+    #endregion
 }

@@ -42,6 +42,19 @@ public class ConversationSession : BaseOptions
     public DateTime CreatedAt { get; set; } = DateTime.Now;
 
     /// <summary>
+    /// Папка, в которой сессия РАБОТАЛА: каталог с <c>.slnx</c>/<c>.sln</c>/<c>.csproj</c> либо
+    /// просто открытая папка. Нормализуется <see cref="WorkspacePath.Normalize"/>.
+    /// <para>
+    /// Штампуется ОДИН раз, пока сессия пуста (до первого сообщения), и больше не меняется:
+    /// сессия, начатая в папке A и продолженная в папке B, остаётся «сессией из A» — иначе
+    /// список врал бы о том, где шла работа. Пустая строка = «неизвестно» (старые файлы без
+    /// поля, либо решение открыли уже после начала работы): это честнее, чем подставить
+    /// сегодняшнюю папку.
+    /// </para>
+    /// </summary>
+    public string Workspace { get; set; } = string.Empty;
+
+    /// <summary>
     /// Gets or sets the timestamp when the conversation was last updated.
     /// </summary>
     public DateTime LastUpdated { get; set; } = DateTime.Now;

@@ -301,4 +301,107 @@ public class AfSubAgentOrchestratorRetryTests
         _retryHandler.Verify(r => r.GetRetryDelay(1, 429), Times.Once);
         _retryHandler.Verify(r => r.GetRetryDelay(2, 429), Times.Once);
     }
+
+    // ------------------------------------------------------------------------------------
+    // Pause must hold the RETRY back
+    // ------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// A pause that arrives while the branch waits out its backoff holds the retry back. The turn
+    /// loop's own gate sits at the loop HEAD, which a retry never reaches - the retry re-enters the
+    /// turn inside <c>RunBranchTurnAsync</c> - so a paused branch used to arm the badge, wait the
+    /// backoff (minutes, on a 429) and issue the next LLM call anyway.
+    /// </summary>
+    [Fact(Timeout = 30000)]
+    public async Task ExecuteAsync_PausedDuringBackoff_HoldsTheRetryUntilResumed()
+    {
+        var toolCall = CreateToolCall();
+        var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        _retryHandler
+            .Setup(r => r.WaitForRetryAsync(It.IsAny<int>(), It.IsAny<Action<int>>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                // Pause WHILE the backoff of attempt 1 is being waited out.
+                toolCall.SubAgents![0].Pause();
+                paused.TrySetResult();
+                return Task.CompletedTask;
+            });
+
+        using var chatService = ScriptedChatService.Create(Turns.FailFirst(failures: 1));
+        var orchestrator = CreateOrchestrator(chatService.Service);
+
+        var run = orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
+
+        await paused.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        var subAgent = toolCall.SubAgents![0];
+        Assert.True(subAgent.IsPaused);
+
+        // While paused: the retry is held back - no second LLM call.
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        Assert.Equal(1, chatService.Calls);
+
+        subAgent.Resume();
+        var result = await run;
+
+        Assert.Equal(2, chatService.Calls);
+        Assert.Equal(SubAgentStatus.Completed, subAgent.Status);
+        Assert.True(result.Success);
+        Assert.Contains("sub-agent answer", result.Result);
+    }
+
+    /// <summary>
+    /// A pause that arrives while the FAILING turn streams holds the retry back too: the retry is
+    /// spent before the attempt is made, so the gate has to sit in front of the attempt, not only
+    /// in front of the next turn.
+    /// </summary>
+    [Fact(Timeout = 30000)]
+    public async Task ExecuteAsync_PausedWhileTurnFails_DoesNotRetryUntilResumed()
+    {
+        var toolCall = CreateToolCall();
+        var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using var chatService = ScriptedChatService.Create((index, capture) =>
+            index == 0
+                ? FailAfter(() =>
+                {
+                    toolCall.SubAgents![0].Pause();
+                    paused.TrySetResult();
+                })
+                : Turns.Text("sub-agent answer")(index, capture));
+
+        var orchestrator = CreateOrchestrator(chatService.Service);
+        var run = orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
+
+        await paused.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        var subAgent = toolCall.SubAgents![0];
+        Assert.True(subAgent.IsPaused);
+
+        // The failing attempt is over, but the retry it earned must not fire while paused.
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        Assert.Equal(1, chatService.Calls);
+
+        subAgent.Resume();
+        var result = await run;
+
+        Assert.Equal(2, chatService.Calls);
+        Assert.Equal(SubAgentStatus.Completed, subAgent.Status);
+        Assert.True(result.Success);
+        Assert.Contains("sub-agent answer", result.Result);
+    }
+
+    /// <summary>
+    /// A turn that runs <paramref name="before"/> and then fails the way the real transport fails
+    /// (an <see cref="LlmApiException"/>, the only retryable shape). An async iterator, so the
+    /// failure surfaces from the stream and not before the message is opened.
+    /// </summary>
+    private static async IAsyncEnumerable<ChatDelta> FailAfter(Action before)
+    {
+        await Task.Yield();
+        before();
+        throw new LlmApiException("transient failure");
+#pragma warning disable CS0162 // Unreachable: keeps this method an async iterator (throw on MoveNext).
+        yield break;
+#pragma warning restore CS0162
+    }
 }

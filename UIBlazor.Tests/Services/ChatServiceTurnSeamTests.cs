@@ -157,7 +157,8 @@ public class ChatServiceTurnSeamTests
                 new Mock<ILogger<IChatService>>().Object,
                 _toolManager.Object,
                 new Mock<IContentFilter>().Object,
-                new Mock<ICommonSettingsProvider>().Object)
+                new Mock<ICommonSettingsProvider>().Object,
+                new Mock<IContextService>().Object)
             {
                 ChatGateway = Gateway
             };

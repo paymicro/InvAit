@@ -117,9 +117,24 @@ assistant summary and the user can delete their own first message, so a session 
 have no `user` message left (that condition used to destroy real history). The preview is the first
 user message with text, else the first message of any role with text, technical notes skipped —
 computed by ONE helper (`BuildPreview`) shared with `UpdateSessionCache`, so a save cannot overwrite
-the preview a listing just produced. Both this and `LoadSessionAsync` run the one-time `localStorage`
+the preview a listing just produced. Each summary also carries `Workspace` — the folder the session
+worked in, copied from the session file (empty for old files). Both this and `LoadSessionAsync` run
+the one-time `localStorage`
 → file migration first (idempotent, no flag: the signal is the presence of `session_*` keys). See
 [session-storage.md](session-storage.md#what-counts-as-a-session-worth-keeping).
+
+### `CurrentWorkspace` and `WorkspaceChanged`
+
+The folder the IDE is working in RIGHT NOW: `WorkspacePath.Normalize` over
+`IContextService.CurrentContext.SolutionPath`, empty while the context has not arrived. It is the
+IDE's folder and NOT the current session's `Workspace` field — a session may have been started in
+another solution, and highlighting the list by the session's own value would lie after a switch.
+
+The event is raised only on a REAL change, compared by `WorkspacePath.ComparisonKey` (separators
+and case folded): the context is pushed on every document switch, and a same-folder push spelled
+`C:\Repo` and `C:/Repo` must not repaint the picker. `ChatService` also stamps the workspace into
+the current session on every context push (`StampWorkspace`, three gates — see
+[session-storage.md](session-storage.md#the-workspace-the-session-worked-in)).
 
 ### `Options`
 

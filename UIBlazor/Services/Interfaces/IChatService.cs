@@ -20,6 +20,20 @@ public interface IChatService : IDisposable
     Task<List<SessionSummary>> GetRecentSessionsAsync(int count);
 
     /// <summary>
+    /// Папка, в которой IDE работает СЕЙЧАС (нормализованный <c>VsContext.SolutionPath</c>),
+    /// либо пустая строка, пока контекст не пришёл. Это НЕ поле текущей сессии: сессию могли
+    /// начать в другом решении, и подсветка в списке врала бы после смены решения.
+    /// </summary>
+    string CurrentWorkspace { get; }
+
+    /// <summary>
+    /// <see cref="CurrentWorkspace"/> изменился. Поднимается только на РЕАЛЬНОЕ изменение:
+    /// контекст пушится на каждое переключение документа, и без сравнения список
+    /// перерисовывался бы на каждый чих.
+    /// </summary>
+    event Action? WorkspaceChanged;
+
+    /// <summary>
     /// Нужно ли сжимать ПИННУТУЮ сессию прогона. Прогон никогда не читает мутабельное
     /// свойство <see cref="Session"/>: он принадлежит той сессии, в которой стартовал.
     /// </summary>

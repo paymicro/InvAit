@@ -69,6 +69,45 @@ timestamp, while `GetRecentSessionsAsync` (the picker) and `CleanupOldSessionsAs
 order by `CreatedAt`. So the session a startup would pick as newest can be the one retention drops
 as oldest.
 
+## The workspace the session worked in
+
+`ConversationSession.Workspace` is the folder the session WORKED in: the directory holding the
+`.slnx`/`.sln`/`.csproj`, or simply the open folder when there is no project file. It is a plain
+persisted property (no `[JsonIgnore]`) — a session file without it reads back as an empty string,
+which is the honest answer for an old file and for a session that started before a solution was
+opened.
+
+The value comes from `VsContext.SolutionPath` (the solution folder in VS, `workspaceRoot` in VS
+Code) and is stamped by `ChatService.StampWorkspace` under three gates:
+
+1. the field is already filled — it is FROZEN;
+2. the session already has messages — the work began without a folder, and rewriting history
+   retroactively is not allowed;
+3. no context yet (VS with no solution open) — there is nothing to stamp.
+
+**The first known path wins.** A session started in folder A and continued in folder B stays a
+session from A; otherwise the list would lie about where the work happened. The stamp happens when
+the context ARRIVES, not when the session is created: VS pushes the solution structure after
+`ui_ready`, so a session created at startup has no folder yet. `Changed` is deliberately not raised
+by the stamp — the context is pushed on every document switch, and an empty session is never
+written to a file anyway, so the value travels with the first message and its autosave.
+
+`WorkspacePath` (`UIBlazor/Services/WorkspacePath.cs`) owns the rules and has TWO functions on
+purpose, because showing and comparing want different things:
+
+- `Normalize` — the stored and displayed value: trimmed, trailing `\`/`/` removed (a volume root
+  keeps its separator: `C:\` is a folder, `C:` is not). Inner separators are left as the host sent
+  them, so a VS path reads `C:\Repo` and a VS Code path reads `/home/user/repo`.
+- `ComparisonKey` — the value paths are COMPARED by: separators folded to `/`, case lowered. One
+  folder arrives spelled differently (`C:\Repo` from VS, `C:/Repo` from VS Code), and comparing
+  spellings would both miss a real match and raise `WorkspaceChanged` on every push.
+
+`AreSame` is `ComparisonKey` equality with one extra rule: an empty path matches NOTHING, not even
+another empty one — otherwise every old session would light up as "current" while the IDE context
+has not arrived yet. The picker highlights a session from the current workspace with a border on
+its card; "current" is the IDE folder (`IChatService.CurrentWorkspace`), never the current
+session's own field, which would lie after a solution switch.
+
 ## Atomic write, UTF-8 without BOM
 
 The content goes to a temp file in the **same** directory and only a completed temp file replaces

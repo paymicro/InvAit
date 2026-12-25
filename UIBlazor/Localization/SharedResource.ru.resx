@@ -123,9 +123,6 @@
   <data name="ApproveRequired" xml:space="preserve">
     <value>Требуется подтверждение</value>
   </data>
-  <data name="CallingTool" xml:space="preserve">
-    <value>Инструмент</value>
-  </data>
   <data name="Pause" xml:space="preserve">
     <value>Пауза</value>
   </data>

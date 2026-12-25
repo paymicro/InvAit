@@ -322,15 +322,6 @@ namespace UIBlazor.Localization {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to Tool.
-        /// </summary>
-        public static string CallingTool {
-            get {
-                return ResourceManager.GetString("CallingTool", resourceCulture);
-            }
-        }
-        
-        /// <summary>
         ///   Looks up a localized string similar to Cancel.
         /// </summary>
         public static string Cancel {

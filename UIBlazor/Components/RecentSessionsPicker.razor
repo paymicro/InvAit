@@ -1,4 +1,5 @@
 @inject DialogService DialogService
+@implements IDisposable
 
 @*
     Three states, and the ORDER matters: the loader is checked first, so a null _sessions means
@@ -30,11 +31,17 @@ else if (_sessions is { Count: > 0 })
             }
             <RadzenDataList Data="@_sessions" TItem="SessionSummary" Count="@_sessions.Count" WrapItems="true">
                 <Template Context="session">
-                    <RadzenCard class="rz-p-2 rz-w-100" Style="cursor: pointer;" @onclick="() => LoadSession(session.Id)">
+                    <RadzenCard class="rz-p-2 rz-w-100" Style="@CardStyle(session)" @onclick="() => LoadSession(session.Id)">
                         <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" JustifyContent="JustifyContent.SpaceBetween">
                             <RadzenIcon Icon="chat_bubble_outline" class="rz-text-tertiary-color" />
                             <RadzenStack Orientation="Orientation.Vertical" Gap="0.2rem" Style="flex: 1; overflow: hidden;">
-                                <RadzenText TextStyle="TextStyle.Caption" class="rz-color-info-light" Style="text-align: end;">@session.CreatedAt.ToString("g")</RadzenText>
+                                @* Два столбика: папка слева (сжимается и обрезается многоточием), дата
+                                   справа (не сжимается, прижата к правому краю). min-width: 0 обязателен:
+                                   без него flex-элемент не даёт себя сжать и text-overflow не работает. *@
+                                <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem" Style="width: 100%;">
+                                    <RadzenText TextStyle="TextStyle.Caption" class="rz-text-tertiary-color" Style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="@session.Workspace">@session.Workspace</RadzenText>
+                                    <RadzenText TextStyle="TextStyle.Caption" class="rz-color-info-light" Style="text-align: end; white-space: nowrap; flex: 0 0 auto;">@session.CreatedAt.ToString("g")</RadzenText>
+                                </RadzenStack>
                                 <RadzenText TextStyle="TextStyle.Body2" Style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@session.FirstUserMessage</RadzenText>
                             </RadzenStack>
                             <RadzenButton Icon="delete" ButtonStyle="ButtonStyle.Danger" Variant="Variant.Text" Size="ButtonSize.Small" Click="args => DeleteSessionAsync(session.Id, args)" @onclick:stopPropagation="true" />
@@ -76,10 +83,28 @@ else
 
     protected override async Task OnInitializedAsync()
     {
+        // Подписка ДО первого запроса: список рисуется раньше, чем IDE присылает контекст,
+        // и без неё подсветка текущего воркспейса появилась бы только после случайного ре-рендера.
+        ChatService.WorkspaceChanged += OnWorkspaceChanged;
+
         _isLoadingSessions = true;
         _sessions = await ChatService.GetRecentSessionsAsync(15);
         _isLoadingSessions = false;
     }
+
+    private void OnWorkspaceChanged() => _ = InvokeAsync(StateHasChanged);
+
+    /// <summary>
+    /// Рамка вокруг карточки сессии ИЗ ТЕКУЩЕГО воркспейса. Inline-стиль, а не scoped-класс:
+    /// scoped-атрибут не доходит до корня дочернего компонента, а RadzenCard — чужой корень.
+    /// </summary>
+    private string CardStyle(SessionSummary session)
+        => IsCurrentWorkspace(session)
+            ? "cursor: pointer; border: 1px solid var(--rz-primary);"
+            : "cursor: pointer;";
+
+    private bool IsCurrentWorkspace(SessionSummary session)
+        => WorkspacePath.AreSame(session.Workspace, ChatService.CurrentWorkspace);
 
     private async Task LoadSession(string id)
     {
@@ -104,4 +129,6 @@ else
             await InvokeAsync(StateHasChanged);
         }
     }
+
+    public void Dispose() => ChatService.WorkspaceChanged -= OnWorkspaceChanged;
 }

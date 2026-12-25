@@ -15,7 +15,8 @@ public class ChatService(
     ILogger<IChatService> logger,
     IToolManager toolManager,
     IContentFilter contentFilter,
-    ICommonSettingsProvider commonSettingsProvider
+    ICommonSettingsProvider commonSettingsProvider,
+    IContextService contextService
     ) : IChatService
 {
     /// <summary>Tool results longer than this are stubbed out of history during compression
@@ -76,6 +77,13 @@ public class ChatService(
         Session.PropertyChanged -= SessionPropertyChanged;
         Session.PropertyChanged += SessionPropertyChanged;
         AttachAutosave(Session);
+
+        // Воркспейс: контекст IDE приходит ПОСЛЕ ui_ready, поэтому штамповать его в момент
+        // создания сессии нельзя — только по приходу контекста (и один раз, пока сессия пуста).
+        contextService.OnContextChanged -= OnIdeContextChanged;
+        contextService.OnContextChanged += OnIdeContextChanged;
+        _lastWorkspaceKey = WorkspacePath.ComparisonKey(CurrentWorkspace);
+        StampWorkspace(Session);
     }
 
     public ConversationSession Session
@@ -95,6 +103,7 @@ public class ChatService(
             field = value;
             field?.PropertyChanged += SessionPropertyChanged;
             AttachAutosave(field);
+            StampWorkspace(field);
             SessionChanged?.Invoke(field, new PropertyChangedEventArgs(nameof(ConversationSession)));
         }
     } = CreateNewSession();
@@ -103,6 +112,64 @@ public class ChatService(
 
     private void SessionPropertyChanged(object? sender, PropertyChangedEventArgs e)
         => SessionChanged?.Invoke(sender, e);
+
+    // ── Workspace ──────────────────────────────────────────────────────────
+    // Папка, в которой идёт работа. Источник — VsContext.SolutionPath (папка решения в VS,
+    // workspaceRoot в VS Code), а НЕ поле текущей сессии: иначе подсветка в списке врала бы
+    // после смены решения.
+
+    /// <inheritdoc />
+    public string CurrentWorkspace => WorkspacePath.Normalize(contextService.CurrentContext?.SolutionPath);
+
+    /// <inheritdoc />
+    public event Action? WorkspaceChanged;
+
+    /// <summary>
+    /// Ключ сравнения последнего значения <see cref="CurrentWorkspace"/>, о котором уже
+    /// оповестили. Именно КЛЮЧ, а не сам путь: тот же каталог приходит с разными
+    /// разделителями (<c>C:\Repo</c> и <c>C:/Repo</c>), и сравнение по написанию поднимало бы
+    /// событие на каждый такой пуш.
+    /// </summary>
+    private string _lastWorkspaceKey = string.Empty;
+
+    /// <summary>
+    /// Штампует воркспейс в ПУСТУЮ сессию. Три гейта, и все три — часть правила:
+    /// (1) поле уже заполнено — заморожено; (2) в сессии есть сообщения — работа началась без
+    /// папки, переписывать историю задним числом нельзя; (3) контекста ещё нет (VS без
+    /// открытого решения) — штамповать нечем.
+    /// <para>
+    /// <c>Changed</c> намеренно НЕ поднимается: контекст пушится на каждое переключение
+    /// документа, а пустая сессия в файл всё равно не пишется — значение уезжает вместе с первым
+    /// сообщением и его автозейвом.
+    /// </para>
+    /// </summary>
+    private void StampWorkspace(ConversationSession? session)
+    {
+        if (session is null)
+            return;
+        if (!string.IsNullOrEmpty(session.Workspace))
+            return;
+        if (session.GetMessageCount() > 0)
+            return;
+
+        var workspace = CurrentWorkspace;
+        if (workspace.Length == 0)
+            return;
+
+        session.Workspace = workspace;
+    }
+
+    private void OnIdeContextChanged()
+    {
+        StampWorkspace(Session);
+
+        var workspaceKey = WorkspacePath.ComparisonKey(CurrentWorkspace);
+        if (string.Equals(workspaceKey, _lastWorkspaceKey, StringComparison.Ordinal))
+            return;
+
+        _lastWorkspaceKey = workspaceKey;
+        WorkspaceChanged?.Invoke();
+    }
 
     // ── Autosave ───────────────────────────────────────────────────────────
     // Saving is an invariant of the session model, not a duty of every caller:
@@ -711,6 +778,7 @@ public class ChatService(
             // Кэш обязан следовать за сессией, иначе пикер покажет старую дату и
             // отсортирует по ней.
             existing.CreatedAt = session.CreatedAt;
+            existing.Workspace = session.Workspace;
         }
         else
         {
@@ -718,7 +786,8 @@ public class ChatService(
             {
                 Id = session.Id,
                 CreatedAt = session.CreatedAt,
-                FirstUserMessage = preview
+                FirstUserMessage = preview,
+                Workspace = session.Workspace
             });
         }
 
@@ -888,7 +957,8 @@ public class ChatService(
                 CreatedAt = session.CreatedAt,
                 // Тот же расчёт, что и в UpdateSessionCache: иначе сохранение перетирало бы
                 // превью, которое только что дал листинг.
-                FirstUserMessage = BuildPreview(session)
+                FirstUserMessage = BuildPreview(session),
+                Workspace = session.Workspace
             });
         }
 
@@ -1292,6 +1362,7 @@ public class ChatService(
     public void Dispose()
     {
         Session.PropertyChanged -= SessionPropertyChanged;
+        contextService.OnContextChanged -= OnIdeContextChanged;
 
         // Cannot await in a synchronous Dispose: drop the debounce timer and forget the
         // session. Callers that must not lose pending work call SaveSessionAsync first.

@@ -3,10 +3,10 @@
 **Secure Visual Studio 2022/2026 or Visual Studio Code extension with local and private AI agent support.**
 
 ![VS 2022+](https://img.shields.io/badge/Visual%20Studio-2022%2F2026-blue)
-![VS Code](https://img.shields.io/badge/Visual%20Studio-Code-blue)
 ![.NET Framework 4.8](https://img.shields.io/badge/.NET%20Framework-4.8-blue)
 ![.NET Standard 2.0](https://img.shields.io/badge/.NET%20Standard-2.0-blue)
 ![.NET 10](https://img.shields.io/badge/.NET-10-blue)
+![.NET 11](https://img.shields.io/badge/.NET-11-blue)
 [![Code Coverage](https://paymicro.github.io/InvAit/badge_shieldsio_linecoverage_blue.svg)](https://paymicro.github.io/InvAit)
 ![License](https://img.shields.io/github/license/paymicro/InvAit)
 [![GitHub Release](https://img.shields.io/github/v/release/paymicro/InvAit)](https://github.com/paymicro/InvAit/releases/latest)
@@ -98,8 +98,5 @@
 ## 📦 Requirements
 ### **Visual Studio:** 2022 (17.14+) or 2026 (18.0+)
 - **Runtimes:** .NET Framework 4.8, .NET 10 SDK
-
-or
-### **Visual Studio Code:** 1.138
 
 ## 📄 License MIT
