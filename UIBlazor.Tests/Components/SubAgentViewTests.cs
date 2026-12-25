@@ -1,5 +1,7 @@
 namespace UIBlazor.Tests.Components;
 
+using Microsoft.AspNetCore.Components.Web;
+
 /// <summary>
 /// Tests for <see cref="SubAgentView"/>
 /// </summary>
@@ -805,6 +807,83 @@ public class SubAgentViewTests : BunitContext
         await cut.WaitForAssertionAsync(
             () => Assert.Empty(cut.FindAll(".subagent-interject-input")),
             TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
+    public async Task Interject_IsATextarea_AndKeepsLineBreaks()
+    {
+        // Arrange — the interject field is the shared AutoGrowTextArea, so a multi-line
+        // instruction reaches the branch as typed (the bubble renders it with pre-wrap).
+        var subAgent = CreateSubAgent(SubAgentStatus.Running, isExpanded: true);
+
+        var cut = Render<SubAgentView>(parameters => parameters
+            .Add(p => p.SubAgent, subAgent));
+
+        await cut.InvokeAsync(() => cut.FindAll(".subagent-actions button").Last().Click());
+
+        // Act
+        await cut.WaitForAssertionAsync(
+            () => Assert.NotEmpty(cut.FindAll(".subagent-interject-input")),
+            TimeSpan.FromSeconds(2));
+        var input = cut.Find(".subagent-interject-input");
+        Assert.Equal("TEXTAREA", input.TagName);
+        await cut.InvokeAsync(() => input.Input("first line\nsecond line"));
+        await cut.InvokeAsync(() => input.KeyDown("Enter"));
+
+        // Assert
+        var interject = Assert.Single(subAgent.GetMessages(), m => m.IsInterject);
+        Assert.Equal("first line\nsecond line", interject.Content);
+    }
+
+    [Fact]
+    public async Task Interject_ShiftEnter_DoesNotSend_AndKeepsTheFieldOpen()
+    {
+        // Arrange — Shift+Enter is the ONLY way to type a newline: plain Enter submits.
+        // (bUnit has no browser default action, so the inserted newline itself is not observable
+        // here — what this pins is that Shift+Enter is NOT a submit.)
+        var subAgent = CreateSubAgent(SubAgentStatus.Running, isExpanded: true);
+
+        var cut = Render<SubAgentView>(parameters => parameters
+            .Add(p => p.SubAgent, subAgent));
+
+        await cut.InvokeAsync(() => cut.FindAll(".subagent-actions button").Last().Click());
+
+        // Act
+        await cut.WaitForAssertionAsync(
+            () => Assert.NotEmpty(cut.FindAll(".subagent-interject-input")),
+            TimeSpan.FromSeconds(2));
+        var input = cut.Find(".subagent-interject-input");
+        await cut.InvokeAsync(() => input.Input("first line"));
+        await cut.InvokeAsync(() => input.KeyDown(new KeyboardEventArgs { Key = "Enter", ShiftKey = true }));
+
+        // Assert — nothing sent, the field stays open
+        Assert.Equal(0, subAgent.GetMessageCount());
+        Assert.NotEmpty(cut.FindAll(".subagent-interject-input"));
+    }
+
+    [Fact]
+    public async Task Interject_Escape_HidesTheInput()
+    {
+        // Arrange
+        var subAgent = CreateSubAgent(SubAgentStatus.Running, isExpanded: true);
+
+        var cut = Render<SubAgentView>(parameters => parameters
+            .Add(p => p.SubAgent, subAgent));
+
+        await cut.InvokeAsync(() => cut.FindAll(".subagent-actions button").Last().Click());
+
+        // Act
+        await cut.WaitForAssertionAsync(
+            () => Assert.NotEmpty(cut.FindAll(".subagent-interject-input")),
+            TimeSpan.FromSeconds(2));
+        await cut.InvokeAsync(() => cut.Find(".subagent-interject-input").KeyDown("Escape"));
+
+        // Assert — hidden back into the button row, nothing sent
+        // (the view render is throttled 100ms — ждём его)
+        await cut.WaitForAssertionAsync(
+            () => Assert.Empty(cut.FindAll(".subagent-interject-input")),
+            TimeSpan.FromSeconds(2));
+        Assert.Equal(0, subAgent.GetMessageCount());
     }
 
     [Fact]

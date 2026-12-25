@@ -265,9 +265,14 @@
     flex-shrink: 0;
 }
 
-    .subagent-interject .subagent-interject-input {
+    /* The field is AutoGrowTextArea, a CHILD component: ::deep is what lets this scoped rule
+       reach its textarea (the scope attribute lands on the ancestor, not on the descendant).
+       width: auto is defensive — flex: 1 already makes the flex base size 0%, so the component's
+       own .text-input width: 100% is not consulted; it only matters if flex is ever dropped. */
+    .subagent-interject ::deep .subagent-interject-input {
         flex: 1;
         min-width: 0;
+        width: auto;
         font-size: 0.8rem;
         border-radius: 6px;
         resize: none;

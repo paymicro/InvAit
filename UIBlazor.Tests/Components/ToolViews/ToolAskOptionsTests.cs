@@ -45,7 +45,7 @@ public class ToolAskOptionsTests : BunitContext
             .Add(p => p.Args, _askArgs));
 
         // Assert
-        var input = cut.Find(".tool-ask-custom input");
+        var input = cut.Find(".tool-ask-custom textarea");
         Assert.NotNull(input);
         Assert.Equal(SharedResource.YourOption, input.GetAttribute("placeholder"));
     }
@@ -75,7 +75,7 @@ public class ToolAskOptionsTests : BunitContext
         // Assert
         Assert.Contains("just free form text", cut.Find(".tool-ask-question").TextContent);
         Assert.Throws<ElementNotFoundException>(() => cut.Find(".tool-ask-buttons"));
-        Assert.NotNull(cut.Find(".tool-ask-custom input"));
+        Assert.NotNull(cut.Find(".tool-ask-custom textarea"));
     }
 
     #endregion
@@ -118,11 +118,55 @@ public class ToolAskOptionsTests : BunitContext
             .Add(p => p.OnOptionSelectedCallback,
                 EventCallback.Factory.Create<string>(this, v => received = v)));
 
-        var input = cut.Find(".tool-ask-custom input");
-        await cut.InvokeAsync(() => input.Change("My own option"));
+        var input = cut.Find(".tool-ask-custom textarea");
+        await cut.InvokeAsync(() => input.Input("My own option"));
 
         // Act - submit the custom-answer form
         await cut.InvokeAsync(() => ((IHtmlFormElement)cut.Find(".tool-ask-custom")).Submit());
+
+        // Assert
+        Assert.Equal("My own option", received);
+        Assert.Contains("My own option", cut.Find(".tool-ask-answer").TextContent);
+    }
+
+    [Fact]
+    public async Task SubmittingMultiLineCustomText_KeepsLineBreaks()
+    {
+        // Arrange - the custom answer is a textarea, so a multi-line answer must reach the
+        // callback whole instead of being flattened to one line
+        string? received = null;
+
+        var cut = Render<ToolAskOptions>(parameters => parameters
+            .Add(p => p.Args, _askArgs)
+            .Add(p => p.OnOptionSelectedCallback,
+                EventCallback.Factory.Create<string>(this, v => received = v)));
+
+        var input = cut.Find(".tool-ask-custom textarea");
+        await cut.InvokeAsync(() => input.Input("first line\nsecond line"));
+
+        // Act
+        await cut.InvokeAsync(() => ((IHtmlFormElement)cut.Find(".tool-ask-custom")).Submit());
+
+        // Assert
+        Assert.Equal("first line\nsecond line", received);
+    }
+
+    [Fact]
+    public async Task PressingEnter_SubmitsCustomText()
+    {
+        // Arrange
+        string? received = null;
+
+        var cut = Render<ToolAskOptions>(parameters => parameters
+            .Add(p => p.Args, _askArgs)
+            .Add(p => p.OnOptionSelectedCallback,
+                EventCallback.Factory.Create<string>(this, v => received = v)));
+
+        var input = cut.Find(".tool-ask-custom textarea");
+        await cut.InvokeAsync(() => input.Input("My own option"));
+
+        // Act - Enter in the field is the submit key (Shift+Enter inserts a newline)
+        await cut.InvokeAsync(() => input.KeyDown("Enter"));
 
         // Assert
         Assert.Equal("My own option", received);

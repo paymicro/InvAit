@@ -21,16 +21,14 @@
     <div class="input-container">
         @* Поле ввода *@
         <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Start">
-            <textarea @ref="_textareaRef"
-            id="@_textareaId"
-            rows="1"
-            class="text-input"
-            placeholder="@ModePlaceholder"
-            @bind="_currentInput"
-            @oninput="HandleInput"
-            @onkeydown="OnKeyDown"
-            @onkeydown:preventDefault="_shouldPreventDefault"
-            @onblur="OnBlur"/>
+            <AutoGrowTextArea @ref="_textArea"
+                              Id="@_textareaId"
+                              Value="@_currentInput"
+                              ValueChanged="@HandleInput"
+                              Placeholder="@ModePlaceholder"
+                              OnKeyDown="@OnKeyDown"
+                              OnSubmit="@OnSendClick"
+                              OnBlur="@OnBlur" />
 
             <div class="misc">
                 <Tooltip Text="@SharedResource.PromptSectionActiveFile">
@@ -214,7 +212,7 @@
         [BuiltInCommand.Compress] = SharedResource.CommandCompress
     };
 
-    private ElementReference _textareaRef;
+    private AutoGrowTextArea? _textArea;
     private readonly string _textareaId = $"chat-input-{Guid.NewGuid():N}";
     private DotNetObjectReference<AiChatInput>? _dotNetRef;
     private readonly List<InputToken> _tokens = [];
@@ -222,7 +220,6 @@
     private List<string> _filteredFiles = [];
     private List<CommandSuggestion> _filteredSuggestions = [];
     private int _selectedIndex;
-    private bool _shouldPreventDefault;
     private List<SkillMetadata> _skills = [];
 
     // Local mirrors of profile flags for reliable RadzenToggleButton rendering
@@ -245,9 +242,9 @@
         return !string.IsNullOrWhiteSpace(_currentInput) || _tokens.Any();
     }
 
-    private void HandleInput(ChangeEventArgs e)
+    private void HandleInput(string value)
     {
-        _currentInput = e.Value?.ToString() ?? string.Empty;
+        _currentInput = value ?? string.Empty;
 
         var trimmed = _currentInput.TrimStart();
 
@@ -385,18 +382,15 @@
 
     private async Task FocusInputAsync()
     {
-        try
+        if (_textArea is not null)
         {
-            await _textareaRef.FocusAsync();
-        }
-        catch
-        {
-            // ignored
+            await _textArea.FocusAsync();
         }
     }
 
-    private async Task OnKeyDown(KeyboardEventArgs e)
+    private async Task OnKeyDown(KeyDownContext context)
     {
+        var e = context.Args;
         var count = _filteredFiles.Count + _filteredSuggestions.Count;
         if (count > 0)
         {
@@ -404,16 +398,16 @@
             {
                 case "ArrowDown":
                     _selectedIndex = (_selectedIndex + 1) % count;
-                    _shouldPreventDefault = true;
+                    context.Handled = true;
                     return;
                 case "ArrowUp":
                     _selectedIndex = (_selectedIndex - 1 + count) % count;
-                    _shouldPreventDefault = true;
+                    context.Handled = true;
                     return;
                 case "Tab":
                 case "Enter":
                     {
-                        _shouldPreventDefault = true;
+                        context.Handled = true;
                         if (_selectedIndex >= 0 && _selectedIndex < count)
                         {
                             if (_filteredSuggestions.Count > 0)
@@ -428,22 +422,11 @@
                         return;
                     }
                 case "Escape":
-                    _shouldPreventDefault = true;
+                    context.Handled = true;
                     _filteredFiles.Clear();
                     _filteredSuggestions.Clear();
                     return;
             }
-        }
-
-        // Enter без Shift/Ctrl — отправка
-        if (e is { Key: "Enter", CtrlKey: false, ShiftKey: false } && !_filteredFiles.Any() && !(_filteredSuggestions.Any()))
-        {
-            _shouldPreventDefault = true;
-            await OnSendClick();
-        }
-        else
-        {
-            _shouldPreventDefault = false;
         }
     }
 

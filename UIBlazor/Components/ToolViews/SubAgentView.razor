@@ -136,11 +136,12 @@
                 @if (_isInputVisible)
                 {
                     <div class="subagent-interject">
-                        <input type="text" class="subagent-interject-input text-input"
-                               placeholder="@SharedResource.InterjectPlaceholder"
-                               value="@_interjectText"
-                               @oninput="OnInterjectInput"
-                               @onkeydown="OnInterjectKeyDown" />
+                        <AutoGrowTextArea Class="subagent-interject-input"
+                                          Value="@_interjectText"
+                                          ValueChanged="@OnInterjectInput"
+                                          Placeholder="@SharedResource.InterjectPlaceholder"
+                                          OnKeyDown="@OnInterjectKeyDown"
+                                          OnSubmit="@SendInterject" />
                     </div>
                 }
                 <div class="subagent-actions" @onclick:stopPropagation="true">
@@ -461,7 +462,7 @@
         if (_isInputVisible)
         {
             _isInputVisible = false;
-            _interjectText = null;
+            _interjectText = string.Empty;
         }
         else
         {
@@ -478,7 +479,7 @@
     private void HideInterjectInput()
     {
         _isInputVisible = false;
-        _interjectText = null;
+        _interjectText = string.Empty;
         RequestViewRender();
     }
 
@@ -497,18 +498,20 @@
 
     #region Interject (write to the running branch)
 
-    private string? _interjectText;
+    private string _interjectText = string.Empty;
 
-    private void OnInterjectInput(ChangeEventArgs e)
-        => _interjectText = e.Value?.ToString();
+    private void OnInterjectInput(string value)
+        => _interjectText = value;
 
-    private void OnInterjectKeyDown(KeyboardEventArgs e)
+    private void OnInterjectKeyDown(KeyDownContext context)
     {
-        // Enter без Shift/Ctrl — отправка; Escape — скрыть инпут
-        if (e is { Key: "Enter", CtrlKey: false, ShiftKey: false })
-            SendInterject();
-        else if (e.Key == "Escape")
-            HideInterjectInput();
+        // Enter submits through AutoGrowTextArea.OnSubmit (Shift+Enter inserts a newline);
+        // Escape hides the field back into the button row.
+        if (context.Args.Key != "Escape")
+            return;
+
+        context.Handled = true;
+        HideInterjectInput();
     }
 
     private void SendInterject()

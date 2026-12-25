@@ -1,0 +1,35 @@
+/*
+ * The shared multi-line input look. Moved out of AiChatInput.razor.css: that file is SCOPED, so
+ * its .text-input reached only AiChatInput's own markup — a second consumer could not reuse it.
+ * Scoping still applies here, so the rules cover THIS component's textarea only; a consumer
+ * that needs its own look reaches the element through ::deep (SubAgentView's interject input).
+ * field-sizing: content is what makes the textarea grow with its text instead of scrolling.
+ */
+.text-input {
+    width: 100%;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--rz-on-base-dark);
+    font-size: 1em;
+    font-family: inherit;
+    padding: 10px 12px;
+    line-height: 1.5;
+    resize: none;
+    overflow-y: auto;
+    field-sizing: content;
+    min-height: 3em;
+    max-height: 15vh;
+    box-sizing: border-box;
+    display: block;
+}
+
+    .text-input::placeholder {
+        color: var(--rz-on-base-dark);
+        opacity: 0.5;
+    }
+
+    .text-input:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+    }

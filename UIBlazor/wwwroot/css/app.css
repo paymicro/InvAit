@@ -701,11 +701,21 @@ code.hljs {
 
 .tool-ask-custom {
     display: flex;
+    align-items: flex-start;
 }
 
-    .tool-ask-custom input {
-        flex-grow: 1;
+    /* The field is AutoGrowTextArea: its scoped .text-input sets width: 100%, which would push the
+       send button out of the row. The class selector outranks the scoped attribute selector. */
+    .tool-ask-custom textarea.text-input {
+        flex: 1;
+        min-width: 0;
+        width: auto;
     }
+
+/* A multi-line answer must keep its line breaks (the custom answer is a textarea now). */
+.tool-ask-answer {
+    white-space: pre-wrap;
+}
 
 /* Tool Call Custom Rendering */
 .tool-file-header {

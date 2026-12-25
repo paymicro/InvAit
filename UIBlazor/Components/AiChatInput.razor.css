@@ -58,35 +58,6 @@
     padding: 0.25em 0.5em;
 }
 
-.text-input {
-    width: 100%;
-    border: none;
-    outline: none;
-    background: transparent;
-    color: var(--rz-on-base-dark);
-    font-size: 1em;
-    font-family: inherit;
-    padding: 10px 12px;
-    line-height: 1.5;
-    resize: none;
-    overflow-y: auto;
-    field-sizing: content;
-    min-height: 3em;
-    max-height: 15vh;
-    box-sizing: border-box;
-    display: block;
-}
-
-    .text-input::placeholder {
-        color: var(--rz-on-base-dark);
-        opacity: 0.5;
-    }
-
-    .text-input:disabled {
-        opacity: 0.6;
-        cursor: not-allowed;
-    }
-
 ::deep .mode-dropdown {
     border-radius: 26px;
     height: 32px;

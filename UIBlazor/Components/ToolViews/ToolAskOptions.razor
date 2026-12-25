@@ -27,9 +27,10 @@
         }
 
         <RadzenTemplateForm TItem="FormModel" class="tool-ask-custom" Data="@_formModel" Submit="@OnOptionSelected">
-            <RadzenTextBox @bind-Value="_formModel.Value"
-                           Placeholder="@SharedResource.YourOption"
-                           Disabled="@_answered" />
+            <AutoGrowTextArea @bind-Value="_formModel.Value"
+                              Placeholder="@SharedResource.YourOption"
+                              Disabled="@_answered"
+                              OnSubmit="@(() => OnOptionSelected(_formModel))" />
             <RadzenButton Icon="send"
                           ButtonType="ButtonType.Submit"
                           Variant="Variant.Text"

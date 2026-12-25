@@ -1,0 +1,128 @@
+@*
+    The one multi-line input of the UI: a real <textarea> that grows with its content
+    (field-sizing: content, see AutoGrowTextArea.razor.css) and submits on Enter.
+
+    WHY a real <textarea> and not a wrapper: the VS host sends Home/End through
+    window.handleNavigationKey (ChatControl.OnPreviewKeyDown — the TabControl swallows those keys
+    before WebView2 sees them), and that script reads document.activeElement.value and
+    selectionStart. A div-based editor would silently lose both.
+
+    WHY the CSS lives here: .text-input used to sit in AiChatInput.razor.css, which is SCOPED —
+    it never reached a second consumer, so the class on SubAgentView's field was dead weight.
+
+    Enter submits, Shift+Enter inserts a newline (same rule as the chat input, so the two fields
+    behave identically). A consumer that owns a key (autocomplete navigation, Escape) sets
+    KeyDownContext.Handled: the component then skips its Enter rule.
+
+    WHY @onkeydown:preventDefault is driven by a field: Enter's DEFAULT action inserts a newline
+    into the textarea, and the re-render after a submit does not take it back — the newline fires
+    its own input event, so the field is left holding "\n" after a send. The flag is applied by
+    the render ComponentBase.HandleEventAsync performs as soon as the handler returns its task,
+    and the runtime reads it AFTER the handler call returns (dispatchGlobalEventToAllElements:
+    D(...) first, then d.preventDefault(e)) — so a flag set before the first await suppresses THIS
+    keydown. It is recomputed on every keydown for that reason: a flag left true would swallow
+    the next keystroke.
+*@
+<textarea @ref="_element"
+          id="@EffectiveId"
+          rows="1"
+          class="text-input @Class"
+          placeholder="@Placeholder"
+          disabled="@Disabled"
+          value="@Value"
+          @oninput="OnInputAsync"
+          @onkeydown="OnKeyDownAsync"
+          @onkeydown:preventDefault="_preventDefault"
+          @onblur="OnBlurAsync"></textarea>
+
+@code {
+    /// <summary>Current text. Echoed back through <see cref="ValueChanged"/> on every input.</summary>
+    [Parameter] public string Value { get; set; } = string.Empty;
+
+    [Parameter] public EventCallback<string> ValueChanged { get; set; }
+
+    [Parameter] public string? Placeholder { get; set; }
+
+    [Parameter] public bool Disabled { get; set; }
+
+    /// <summary>
+    /// DOM id. Generated when omitted; a consumer that hangs a JS hook on the element
+    /// (the chat input's image paste) passes its own.
+    /// </summary>
+    [Parameter] public string? Id { get; set; }
+
+    /// <summary>Extra CSS classes appended to <c>text-input</c>.</summary>
+    [Parameter] public string? Class { get; set; }
+
+    /// <summary>Invoked on Enter without Shift/Ctrl/Alt/Meta. Absent = Enter only inserts a newline.</summary>
+    [Parameter] public EventCallback OnSubmit { get; set; }
+
+    /// <summary>Runs BEFORE the Enter rule; set <see cref="KeyDownContext.Handled"/> to consume the key.</summary>
+    [Parameter] public EventCallback<KeyDownContext> OnKeyDown { get; set; }
+
+    [Parameter] public EventCallback OnBlur { get; set; }
+
+    private ElementReference _element;
+    private string? _generatedId;
+
+    /// <summary>
+    /// The flag Blazor applies as <c>@onkeydown:preventDefault</c>. bUnit does not render it into
+    /// the markup, so it is the only observable of the Enter rule — internal for the tests
+    /// (UIBlazor.csproj grants InternalsVisibleTo).
+    /// </summary>
+    internal bool _preventDefault;
+
+    private string EffectiveId => Id ?? (_generatedId ??= $"auto-grow-textarea-{Guid.NewGuid():N}");
+
+    /// <summary>Puts the caret back into the field (after a chip was added or removed).</summary>
+    public async Task FocusAsync()
+    {
+        try
+        {
+            await _element.FocusAsync();
+        }
+        catch
+        {
+            // ignored — the element may already be gone (a re-render or a disposed runtime)
+        }
+    }
+
+    private async Task OnInputAsync(ChangeEventArgs e)
+    {
+        Value = e.Value?.ToString() ?? string.Empty;
+        await ValueChanged.InvokeAsync(Value);
+    }
+
+    private async Task OnKeyDownAsync(KeyboardEventArgs e)
+    {
+        var context = new KeyDownContext(e);
+
+        // InvokeAsync runs the consumer's handler up to its first incomplete await, and a
+        // consumer sets Handled BEFORE awaiting (it has to — see the class comment on why the
+        // flag must be decided before the first await here).
+        var consumerTask = OnKeyDown.InvokeAsync(context);
+
+        var submitKey = IsSubmitKey(e) && OnSubmit.HasDelegate && !Disabled;
+        _preventDefault = context.Handled || submitKey;
+
+        await consumerTask;
+
+        if (context.Handled || !submitKey)
+        {
+            return;
+        }
+
+        await OnSubmit.InvokeAsync();
+    }
+
+    private static bool IsSubmitKey(KeyboardEventArgs e)
+        => e is { Key: "Enter", ShiftKey: false, CtrlKey: false, AltKey: false, MetaKey: false };
+
+    private async Task OnBlurAsync()
+    {
+        if (OnBlur.HasDelegate)
+        {
+            await OnBlur.InvokeAsync();
+        }
+    }
+}
