@@ -5,12 +5,6 @@ using System.Xml.Linq;
 
 namespace VersionSync;
 
-/// <summary>One file the version is written into, plus the rule that rewrites it.</summary>
-/// <param name="RelativePath">Path from the repository root, with forward slashes.</param>
-/// <param name="What">How the site is named in an error message.</param>
-/// <param name="Rewrite">Pure text → text; throws <see cref="VersionSyncException"/> when the rule no longer applies.</param>
-public sealed record VersionSite(string RelativePath, string What, Func<string, string, string> Rewrite);
-
 /// <summary>
 /// The rewrite rules, as pure text → text functions so they can be tested without touching disk.
 ///
@@ -44,28 +38,28 @@ public static class VersionFileRewriter
     // would rewrite whichever came first and leave the Identity stale.
     private static readonly Regex IdentityVersion = new(
         "(<Identity\\b[^>]*?\\bVersion=\")([^\"]*)(\")",
-        RegexOptions.Compiled);
+        RegexOptions.Compiled, TimeSpan.FromSeconds(1));
 
     // Anchored at the start of a line: the template's own comments carry a commented-out
     // `// [assembly: AssemblyVersion("1.0.*")]` example, which is not an attribute. A pattern
     // without the anchor matched it too and the rule refused the file as ambiguous.
     private static readonly Regex AssemblyVersionAttribute = new(
         "^(\\s*\\[assembly:\\s*AssemblyVersion\\(\")([^\"]*)(\"\\)\\])",
-        RegexOptions.Compiled | RegexOptions.Multiline);
+        RegexOptions.Compiled | RegexOptions.Multiline, TimeSpan.FromSeconds(1));
 
     private static readonly Regex AssemblyFileVersionAttribute = new(
         "^(\\s*\\[assembly:\\s*AssemblyFileVersion\\(\")([^\"]*)(\"\\)\\])",
-        RegexOptions.Compiled | RegexOptions.Multiline);
+        RegexOptions.Compiled | RegexOptions.Multiline, TimeSpan.FromSeconds(1));
 
     // Anchored on the ".vsix" tail on purpose: "invaitcode-" also prefixes the view id
     // "invaitcode-sidebar" and its contributes key, which are names, not versions.
     private static readonly Regex InstallVsixScript = new(
         "(invaitcode-)(\\d+(?:\\.\\d+)*)(\\.vsix)",
-        RegexOptions.Compiled);
+        RegexOptions.Compiled, TimeSpan.FromSeconds(1));
 
     private static readonly Regex McpClientInfo = new(
         "(name:\\s*'invaitcode',\\s*version:\\s*')([^']*)(')",
-        RegexOptions.Compiled);
+        RegexOptions.Compiled, TimeSpan.FromSeconds(1));
 
     public static string RewriteVsixManifest(string text, string version)
     {
@@ -114,7 +108,7 @@ public static class VersionFileRewriter
 
     public static string RewritePackageLock(string text, string version)
     {
-        var result = ReplaceJsonString(text, new[] { "version" }, version, "package-lock.json: root \"version\"");
+        var result = ReplaceJsonString(text, ["version"], version, "package-lock.json: root \"version\"");
 
         // npm records the project's own version twice: at the root and under packages[""]. A lock
         // file whose two copies disagree with package.json makes `npm ci` fail the CI job.
@@ -154,13 +148,8 @@ public static class VersionFileRewriter
 
         using (doc)
         {
-            var current = ReadJsonString(doc, path);
-            if (current is null)
-            {
-                throw new VersionSyncException(
+            var current = ReadJsonString(doc, path) ?? throw new VersionSyncException(
                     $"{what}: no string value at {FormatPath(path)}. The file changed shape — fix the rule in VersionSync/VersionFileRewriter.cs rather than the version by hand.");
-            }
-
             if (current == version)
             {
                 return text;
@@ -225,12 +214,9 @@ public static class VersionFileRewriter
             throw new VersionSyncException($"source.extension.vsixmanifest: the rewritten file is not valid XML ({ex.Message}).");
         }
 
-        var identity = doc.Descendants().FirstOrDefault(e => e.Name.LocalName == "Identity");
-        if (identity is null)
-        {
-            throw new VersionSyncException("source.extension.vsixmanifest: no <Identity> element after the rewrite.");
-        }
-
+        var identity = doc.Descendants().FirstOrDefault(e => e.Name.LocalName == "Identity")
+            ?? throw new VersionSyncException("source.extension.vsixmanifest: no <Identity> element after the rewrite.");
+        
         var actual = (string?)identity.Attribute("Version");
         if (actual != version)
         {
@@ -244,7 +230,7 @@ public static class VersionFileRewriter
         try
         {
             using var doc = JsonDocument.Parse(text);
-            var actual = ReadJsonString(doc, new[] { "version" });
+            var actual = ReadJsonString(doc, ["version"]);
             if (actual != version)
             {
                 throw new VersionSyncException(

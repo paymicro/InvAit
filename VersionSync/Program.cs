@@ -21,7 +21,7 @@ try
             throw new VersionSyncException($"{site.What}: file not found at {path}.");
         }
 
-        var bytes = File.ReadAllBytes(path);
+        var bytes = await File.ReadAllBytesAsync(path);
         var hasBom = HasUtf8Bom(bytes);
         var text = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetString(bytes, hasBom ? 3 : 0, bytes.Length - (hasBom ? 3 : 0));
 
@@ -46,14 +46,14 @@ try
             continue;
         }
 
-        File.WriteAllBytes(path, Encode(rewritten, hasBom));
+        await File.WriteAllBytesAsync(path, Encode(rewritten, hasBom));
         Console.WriteLine($"  updated     {site.RelativePath}");
         changed++;
     }
 
     if (options.Check && changed > 0)
     {
-        Console.Error.WriteLine($"VersionSync: {changed} file(s) out of sync with Shared/Constants.cs. Run: dotnet run --project VersionSync");
+        await Console.Error.WriteLineAsync($"VersionSync: {changed} file(s) out of sync with Shared/Constants.cs. Run: dotnet run --project VersionSync");
         return ExitFailed;
     }
 
@@ -66,7 +66,7 @@ try
 }
 catch (VersionSyncException ex)
 {
-    Console.Error.WriteLine($"VersionSync: {ex.Message}");
+    await Console.Error.WriteLineAsync($"VersionSync: {ex.Message}");
     return ExitFailed;
 }
 
@@ -89,71 +89,4 @@ static byte[] Encode(string text, bool withBom)
     result[2] = 0xBF;
     body.CopyTo(result, 3);
     return result;
-}
-
-/// <summary>Command-line options.</summary>
-internal sealed class Options
-{
-    /// <summary>Repository root; discovered by walking up from the binary when absent.</summary>
-    public string? Root { get; private set; }
-
-    /// <summary>Report out-of-sync files and exit non-zero instead of writing.</summary>
-    public bool Check { get; private set; }
-
-    /// <summary>Print only what changed.</summary>
-    public bool Quiet { get; private set; }
-
-    public static Options Parse(string[] args)
-    {
-        var options = new Options();
-        for (var i = 0; i < args.Length; i++)
-        {
-            switch (args[i])
-            {
-                case "--root":
-                    if (i + 1 >= args.Length)
-                    {
-                        throw new VersionSyncException("--root needs a directory.");
-                    }
-                    options.Root = Path.GetFullPath(args[++i]);
-                    break;
-                case "--check":
-                    options.Check = true;
-                    break;
-                case "--quiet":
-                    options.Quiet = true;
-                    break;
-                default:
-                    throw new VersionSyncException($"Unknown argument '{args[i]}'. Supported: --root <dir>, --check, --quiet.");
-            }
-        }
-
-        return options;
-    }
-}
-
-/// <summary>
-/// Finds the repository root by walking up from the binary until it meets Shared/Constants.cs.
-///
-/// Deliberately not the current directory: the two callers start in different places (MSBuild in
-/// InvAit\, npm in VSCode\), and a path resolved against the caller's cwd is how a script ends up
-/// editing the parent of the repository.
-/// </summary>
-internal static class RepositoryRoot
-{
-    public static string Find()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            if (File.Exists(Path.Combine(dir.FullName, "Shared", "Constants.cs")))
-            {
-                return dir.FullName;
-            }
-            dir = dir.Parent;
-        }
-
-        throw new VersionSyncException(
-            $"Could not find the repository root (no Shared/Constants.cs above {AppContext.BaseDirectory}). Pass --root <dir>.");
-    }
 }

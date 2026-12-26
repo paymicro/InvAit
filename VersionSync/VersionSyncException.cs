@@ -7,9 +7,6 @@ namespace VersionSync;
 /// ONE edit. If a rule goes dead and the tool shrugs, the build stays green while the VSIX carries
 /// the previous release's number — the exact failure the tool was written to remove.
 /// </summary>
-public sealed class VersionSyncException : Exception
+public sealed class VersionSyncException(string message) : Exception(message)
 {
-    public VersionSyncException(string message) : base(message)
-    {
-    }
 }

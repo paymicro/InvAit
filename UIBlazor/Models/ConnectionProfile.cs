@@ -113,7 +113,7 @@ public class ConnectionProfile : BaseOptions
         return endpoint;
     }
 
-    private static readonly Regex RegexVersioned = new("/v\\d+$", RegexOptions.Compiled);
+    private static readonly Regex RegexVersioned = new("/v\\d+$", RegexOptions.Compiled, TimeSpan.FromSeconds(2));
 
     /// <summary>
     /// Base for API GET/POST paths (SDK appends "models" and the legacy code appended

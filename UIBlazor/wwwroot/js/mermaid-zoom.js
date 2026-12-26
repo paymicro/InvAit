@@ -118,7 +118,7 @@ function adjustZoom(wrapper, delta) {
 
     const svg = content.querySelector('svg');
     const viewport = wrapper.querySelector('.mermaid-zoom-viewport');
-    const prevZoom = parseFloat(content.dataset.zoom || '1');
+    const prevZoom = Number.parseFloat(content.dataset.zoom || '1');
 
     // Cache base SVG height BEFORE applying new transform.
     // getBoundingClientRect includes transform, so divide by prevZoom to get layout height.
@@ -141,7 +141,7 @@ function adjustZoom(wrapper, delta) {
     if (zoom > 1.01 || zoom < 1) {
         // Set viewport HEIGHT (not content) for vertical scroll.
         // Content stays responsive; viewport grows to fit scaled SVG + padding.
-        const baseH = parseFloat(content.dataset.baseH || '0');
+        const baseH = Number.parseFloat(content.dataset.baseH || '0');
         if (baseH > 0) {
             // 14px = bottom scroolbar
             var contentH = baseH * zoom + 14;
@@ -269,8 +269,8 @@ function cloneSvgForExport(svgEl) {
         height = vb.height;
     } else {
         // Fallback: offsetWidth/Height (layout size, not affected by transform)
-        width = svgEl.offsetWidth || parseFloat(svgEl.getAttribute('width')) || 800;
-        height = svgEl.offsetHeight || parseFloat(svgEl.getAttribute('height')) || 600;
+        width = svgEl.offsetWidth || Number.parseFloat(svgEl.getAttribute('width')) || 800;
+        height = svgEl.offsetHeight || Number.parseFloat(svgEl.getAttribute('height')) || 600;
     }
 
     clone.setAttribute('width', width);

@@ -69,7 +69,7 @@ public static class DotNetRuntimeLocator
 
     public static bool TryGetDotNetRoot(out string dotNetRoot)
     {
-        foreach (var candidate in GetDotNetRootCandidates())
+        if (GetDotNetRootCandidates().FirstOrDefault() is not null and var candidate)
         {
             dotNetRoot = candidate;
             return true;

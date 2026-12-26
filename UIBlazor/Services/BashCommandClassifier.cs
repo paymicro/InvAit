@@ -108,7 +108,7 @@ public class BashCommandClassifier
     /// Detects command/process substitution: <c>$(cmd)</c> (but not arithmetic <c>$((expr))</c>),
     /// <c>&lt;(cmd)</c>, and backticks. Presence downgrades Safe → Unknown.
     /// </summary>
-    private static readonly Regex _substitutionRegex = new(@"\$\((?!\()|<\(|`", RegexOptions.Compiled);
+    private static readonly Regex _substitutionRegex = new(@"\$\((?!\()|<\(|`", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
 
     /// <summary>
     /// Hash of settings used to create this classifier instance.
@@ -160,7 +160,7 @@ public class BashCommandClassifier
             try
             {
                 infos.Add(new PatternInfo(
-                    new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.Compiled),
+                    new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromSeconds(1)),
                     pattern,
                     isCustom));
             }
@@ -185,7 +185,7 @@ public class BashCommandClassifier
                 continue;
             try
             {
-                regexes.Add(new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.Compiled));
+                regexes.Add(new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromSeconds(1)));
             }
             catch (ArgumentException)
             {
