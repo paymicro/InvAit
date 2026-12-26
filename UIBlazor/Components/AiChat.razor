@@ -57,7 +57,10 @@
     <div class="rz-chat-messages" >
         @{
             var messages = GetMessagesSnapshot();
-            if (messages.Count == 0)
+            // Feeds the auto-scroll watcher: taken from THIS render, not re-queried in
+            // OnAfterRenderAsync (see _pickerShown).
+            _pickerShown = messages.Count == 0;
+            if (_pickerShown)
             {
                 <RecentSessionsPicker ShowTitle=true />
             }

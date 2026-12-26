@@ -187,9 +187,45 @@ toggling it re-arms the same watcher instead of restarting the chat. While it is
 still TRACKS the state and only skips the scroll — otherwise enabling it later would look like a
 fresh transition and produce a jump the user did not ask for.
 
-`AiChat` owns the lifetime: armed in `OnAfterRenderAsync(firstRender)` (the transcript element must
-exist), re-armed on `PropertyChanged` of that one property, and detached in `Dispose` via
+`AiChat` owns the lifetime: armed in `OnAfterRenderAsync` (the transcript element must exist),
+re-armed on `PropertyChanged` of that one property, and detached in `Dispose` via
 `stopChatOverflowWatch` — the observers are a JS-side leak on every WebView reload if left attached.
+
+### The watcher is attached only while the TRANSCRIPT is on screen
+
+`.rz-chat-messages` holds ONE of two things: the transcript, or `RecentSessionsPicker` when the
+session has no messages. The watcher finds its target by that container, so an armed watcher on an
+empty session is attached to the **sessions list**: it hops the picker to its bottom on the first
+overflow (the card list overflows like a transcript does, hiding the title and the newest-first
+order the user is reading) and it records `hasScroll = true` for the picker — spending the one hop
+the real transcript is owed, so a long session loaded afterwards never gets it.
+
+```mermaid
+flowchart TD
+    E[session empty] --> P[picker fills the container]
+    P --> D[watcher detached]
+    D --> T[first message or loaded session]
+    T --> A[armed fresh hasScroll null]
+    A --> O[one hop at the first overflow]
+```
+
+So `AiChat.SyncAutoScrollWatchAsync` (called from every `OnAfterRenderAsync`) attaches the watcher
+exactly while the transcript is on screen, and **detaches** it — `stopChatOverflowWatch`, not
+`watchChatOverflow(false)` — when the session becomes empty. A full detach is what drops the
+recorded measurement: re-arming with a stale `hasScroll` would treat the next session's first
+overflow as "already scrollable" and skip the hop. A toggle of the setting while the picker is on
+screen is ignored for the same reason; the value is read at the next arm.
+
+`_pickerShown` is written by the razor block and read by the watcher, so the two cannot disagree
+about which of them owns the container. It is deliberately NOT re-queried from the session in
+`OnAfterRenderAsync`: the DOM update is an `await`, so a message landing in that window would arm
+the watcher for a transcript the tree never emitted while the container still holds the picker —
+the same rule as `ChatMessageView.CaptureRenderedState` in
+[render-performance.md](render-performance.md).
+
+The mirror `_autoScrollWatchArmed` is flipped only after the JS call succeeded, and the armed check
+in `OnCommonSettingsChanged` runs inside the dispatched lambda rather than on the setter's thread:
+both are persistent state now, and a wrong value is never corrected by a later render.
 
 ## Main session only
 

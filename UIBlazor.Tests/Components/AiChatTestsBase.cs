@@ -116,9 +116,9 @@ public abstract class AiChatTestsBase : BunitContext
         // Add Radzen components
         Services.AddRadzenComponents();
 
-        // Setup JSInterop for Radzen and component JS calls
-        JSInterop.SetupVoid("Radzen.preventArrows", _ => true);
-        JSInterop.SetupVoid("setChatHandler", _ => true);
+        // No bUnit JSInterop setup: MockJsRuntime.Object is registered as IJSRuntime above, so it
+        // answers every call - a JSInterop.SetupVoid here would never be reached. Observe calls
+        // through CaptureJsVoidCalls or a local Moq setup.
 
         // Register component stubs
         RegisterComponentStubs();

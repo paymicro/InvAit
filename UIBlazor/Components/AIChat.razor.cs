@@ -184,26 +184,67 @@ public partial class AiChat : RadzenComponent
     }
 
     /// <summary>
-    /// Scrolls the chat to a specific message and highlights it. Used for the compression
-    /// summary, which is inserted into the MIDDLE of the history while the user stares at the
-    /// bottom of the chat.
+    /// True while the JS overflow watcher is attached. Mirrors the JS side so the component can
+    /// tell "already armed" from "needs arming" without a round trip.
     /// </summary>
+    private bool _autoScrollWatchArmed;
+
+    /// <summary>
+    /// The container <c>.rz-chat-messages</c> holds the transcript OR the recent-sessions picker;
+    /// the watcher must never attach to the picker. Written by the razor block, never re-queried in
+    /// <c>OnAfterRenderAsync</c> - the DOM update is an <c>await</c>, so a message landing in that
+    /// window would arm the watcher while the container still holds the picker
+    /// (docs/dev/render-performance.md).
+    /// </summary>
+    private bool _pickerShown;
+
+    /// <summary>
+    /// Attaches the overflow watcher exactly while the TRANSCRIPT is on screen: the picker shares
+    /// the container the watcher targets, so an armed watcher scrolls the sessions list and records
+    /// <c>hasScroll = true</c> for it - spending the one hop the transcript is owed. Hence DETACHED
+    /// (not merely disabled) on an empty session, armed fresh when the first message arrives.
+    /// </summary>
+    private async Task SyncAutoScrollWatchAsync()
+    {
+        var transcriptOnScreen = !_pickerShown;
+        if (transcriptOnScreen == _autoScrollWatchArmed)
+            return;
+
+        if (transcriptOnScreen)
+        {
+            // Only after the JS call succeeded: the mirror is persistent, so a failed arm would
+            // otherwise never be retried and the transcript would lose its one hop.
+            if (!await ApplyAutoScrollSettingAsync())
+                return;
+
+            _autoScrollWatchArmed = true;
+        }
+        else
+        {
+            _autoScrollWatchArmed = false;
+            StopAutoScrollWatch();
+        }
+    }
+
     /// <summary>
     /// Arms the one-shot "pin to the bottom when the transcript becomes scrollable" watcher
     /// (<c>watchChatOverflow</c> in <c>app.js</c>). The setting is read at call time, so a change in
     /// Settings re-arms the same watcher with the new value instead of restarting the chat.
     /// </summary>
-    private async Task ApplyAutoScrollSettingAsync()
+    /// <returns><c>false</c> when the JS bridge refused the call - do not record the watcher as attached.</returns>
+    private async Task<bool> ApplyAutoScrollSettingAsync()
     {
         try
         {
             await JsRuntime.InvokeVoidAsync("watchChatOverflow", CancellationToken.None,
                 CommonSettingsProvider.Current.AutoScrollOnOverflow);
+            return true;
         }
         catch (Exception ex) when (ex is JSException or ObjectDisposedException or InvalidOperationException)
         {
             // Scroll is cosmetic: a broken JS bridge must not break the transcript.
             Logger.LogWarning(ex, "watchChatOverflow failed");
+            return false;
         }
     }
 
@@ -216,7 +257,16 @@ public partial class AiChat : RadzenComponent
         if (e.PropertyName != nameof(CommonOptions.AutoScrollOnOverflow))
             return;
 
-        _ = InvokeAsync(ApplyAutoScrollSettingAsync);
+        // The armed check is INSIDE the lambda: PropertyChanged fires on the setter's thread, so a
+        // check out here could pass just before the picker detaches and then re-arm the watcher on
+        // the sessions list. ContinueWith observes the failure (only three bridge exceptions are
+        // filtered).
+        _ = InvokeAsync(async () =>
+        {
+            // Not armed (picker on screen): the value is read at the next arm.
+            if (_autoScrollWatchArmed)
+                await ApplyAutoScrollSettingAsync();
+        }).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
     }
 
     /// <summary>
@@ -238,6 +288,11 @@ public partial class AiChat : RadzenComponent
         }
     }
 
+    /// <summary>
+    /// Scrolls the chat to a specific message and highlights it. Used for the compression
+    /// summary, which is inserted into the MIDDLE of the history while the user stares at the
+    /// bottom of the chat.
+    /// </summary>
     private async Task ScrollToMessageAsync(string messageId)
     {
         await Task.Yield();
@@ -1247,11 +1302,13 @@ public partial class AiChat : RadzenComponent
         if (firstRender)
         {
             await JsRuntime.InvokeVoidAsync("setChatHandler", _dotNetRef);
-
-            // One-shot pin to the bottom when the transcript becomes scrollable. Armed here (not in
-            // OnInitialized) because the watcher needs the transcript element to exist.
-            await ApplyAutoScrollSettingAsync();
         }
+
+        // One-shot pin to the bottom when the transcript becomes scrollable. Armed here (not in
+        // OnInitialized) because the watcher needs the transcript element to exist - and only
+        // while the TRANSCRIPT is on screen: an empty session shows the recent-sessions picker in
+        // the same container, where the watcher would scroll the sessions list instead.
+        await SyncAutoScrollWatchAsync();
     }
 
     private async Task OnProfileChangeAsync(object value)
