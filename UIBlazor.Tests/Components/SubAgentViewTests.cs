@@ -385,17 +385,6 @@ public class SubAgentViewTests : BunitContext
         Assert.Matches(@"0:4\d/5:00", badge.TextContent);
     }
 
-    [Fact]
-    public void ShouldNotRenderTimeBadge_WhenTimeLimitDisabled()
-    {
-        var subAgent = CreateSubAgent(SubAgentStatus.Running);
-        subAgent.TimeLimitSeconds = 0;
-
-        var cut = Render<SubAgentView>(parameters => parameters.Add(p => p.SubAgent, subAgent));
-
-        Assert.Empty(cut.FindAll($"[title='{SharedResource.SubAgentExecutionTime}']"));
-    }
-
     /// <summary>
     /// The retry badge shows the countdown in m:ss (ClockText), the same clock the tool timeout
     /// badge uses. A minute-long rate-limit wait is the case that made the format matter: "60..."

@@ -273,6 +273,14 @@ public class SubAgentMessage
     [JsonIgnore]
     public int TimeLimitSeconds { get; set; }
 
+    /// <summary>
+    /// <c>MinAnswerChars</c> at branch start. 0 = disabled. NOT a stop reason: a branch that keeps
+    /// answering shorter than this is reminded and given another turn, and only the note it leaves
+    /// for the parent says so.
+    /// </summary>
+    [JsonIgnore]
+    public int MinAnswerChars { get; set; }
+
     /// <summary>Tool calls the branch actually ran (a call the batch never reached is not one).</summary>
     [JsonIgnore]
     public int ToolCallsUsed { get; set; }

@@ -53,15 +53,8 @@
                     <i class="fa-solid fa-rotate-right fa-spin"></i> @SharedResource.RetryIn @ClockText.Format(SubAgent.RetryCountdown * 1000.0, roundUp: true) (@SubAgent.RetryAttempt / @SubAgent.MaxRetryAttempts)
                 </RadzenBadge>
             }
-            @* The usage strip replaces the token, iteration and tool-call badges: the same numbers
-               as icon + circular gauge, in one compact line, and the thresholds colour them. The
-               badges that stay are the ones the strip cannot express — status, retry, elapsed
-               time (a live ticker) and compression. *@
             <UsageIndicators SubAgent="@SubAgent" />
-            @if (SubAgent.TimeLimitSeconds > 0)
-            {
-                <SubAgentTimeBadge SubAgent="@SubAgent" />
-            }
+            <SubAgentTimeBadge SubAgent="@SubAgent" />
             @if (SubAgent.IsCompressing)
             {
                 <RadzenBadge BadgeStyle="BadgeStyle.Warning" Variant="Variant.Text">

@@ -49,6 +49,13 @@ public class ConnectionProfile : BaseOptions
     public int MaxIterationsPerSubAgent { get; set => SetIfChanged(ref field, value); } = 50;
 
     /// <summary>
+    /// Минимальная длина ответа субагента (delegate_task) в символах. Ответ короче — признак того,
+    /// что модель зациклилась в размышлениях и не выдала результат: ветка получает напоминание и
+    /// ещё одну итерацию. 0 — ограничение отключено.
+    /// </summary>
+    public int MinAnswerChars { get; set => SetIfChanged(ref field, value); } = 10;
+
+    /// <summary>
     /// Максимальное время выполнения для одного субагента (delegate_task), в секундах.
     /// 0 — ограничение отключено.
     /// </summary>

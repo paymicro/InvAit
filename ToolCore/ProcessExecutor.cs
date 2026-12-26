@@ -361,7 +361,7 @@ public class ProcessExecutor(ILogger logger)
         if (timedOut || cancelled)
         {
             wasKilled = true;
-            KillProcessTree(processId, job, ownProcessGroup, process); // Жестко убиваем всё дерево процессов
+            await KillProcessTreeAsync(processId, job, ownProcessGroup, process); // Жестко убиваем всё дерево процессов
 
             await Task.WhenAny(exitTask, Task.Delay(1000, CancellationToken.None));
 
@@ -603,7 +603,7 @@ public class ProcessExecutor(ILogger logger)
     /// <summary>
     /// Кроссплатформенное убийство всего дерева процессов для .NET Standard 2.0.
     /// </summary>
-    private void KillProcessTree(int pid, ProcessJob? job, bool ownProcessGroup, Process process)
+    private async Task KillProcessTreeAsync(int pid, ProcessJob? job, bool ownProcessGroup, Process process)
     {
         // Job Object — основной путь: убийство идёт по ХЕНДЛУ, поэтому переиспользование PID
         // невозможно, а внуки, чей родитель уже вышел, из дерева не выпадают.
@@ -641,7 +641,7 @@ public class ProcessExecutor(ILogger logger)
         // Unix: если запуск обёрнут в setsid, группа НАША и групповое убийство безопасно —
         // только оно достаёт осиротевшего внука. Иначе — обход сверху вниз, пока родитель
         // ещё ЖИВ (см. KillProcessTreeUnix).
-        KillProcessTreeUnix(pid, ownProcessGroup);
+        await KillProcessTreeUnixAsync(pid, ownProcessGroup);
     }
 
     /// <summary>
@@ -680,7 +680,7 @@ public class ProcessExecutor(ILogger logger)
     /// по <c>/proc</c> (<see cref="IsOwnGroupLeader"/>).
     /// </para>
     /// </summary>
-    private void KillProcessTreeUnix(int pid, bool ownProcessGroup)
+    private async Task KillProcessTreeUnixAsync(int pid, bool ownProcessGroup)
     {
         // Групповое убийство — только если группа ДЕЙСТВИТЕЛЬНО наша. Флага оборачивания
         // недостаточно: `setsid` форкается, если сам оказался лидером группы (PID совпал с
@@ -696,7 +696,7 @@ public class ProcessExecutor(ILogger logger)
 
         // Собираем потомков ДО первого убийства: после смерти родителя дети переподвешиваются
         // к init, и найти их по родительскому PID уже нельзя.
-        var descendants = CollectDescendants(pid);
+        var descendants = await CollectDescendantsAsync(pid);
 
         // Дети первыми: убийство родителя раньше детей отрывает их от дерева.
         for (var i = descendants.Count - 1; i >= 0; i--)
@@ -755,7 +755,7 @@ public class ProcessExecutor(ILogger logger)
     /// Все потомки <paramref name="pid"/> в порядке обхода в ширину (родители раньше своих
     /// детей), чтобы убивать список с конца.
     /// </summary>
-    private List<int> CollectDescendants(int pid)
+    private async Task<List<int>> CollectDescendantsAsync(int pid)
     {
         var descendants = new List<int>();
         var queue = new Queue<int>();
@@ -778,7 +778,7 @@ public class ProcessExecutor(ILogger logger)
                 break;
             }
 
-            foreach (var child in GetChildPids(queue.Dequeue(), remaining))
+            foreach (var child in await GetChildPidsAsync(queue.Dequeue(), remaining))
             {
                 if (!visited.Add(child))
                     continue;
@@ -795,7 +795,7 @@ public class ProcessExecutor(ILogger logger)
     /// Прямые дети процесса через <c>pgrep -P</c>. Пустой список — либо детей нет, либо
     /// <c>pgrep</c> недоступен: в обоих случаях это не ошибка, а «идти дальше некуда».
     /// </summary>
-    private List<int> GetChildPids(int pid, int budgetMs)
+    private async Task<List<int>> GetChildPidsAsync(int pid, int budgetMs)
     {
         var children = new List<int>();
         try
@@ -822,7 +822,9 @@ public class ProcessExecutor(ILogger logger)
             // поэтому зависший pgrep не дал бы дойти ни до WaitForExit, ни до Kill — то есть
             // таймаут был бы недостижим ровно в том случае, ради которого написан.
             var outputTask = pgrep.StandardOutput.ReadToEndAsync();
+#pragma warning disable VSTHRD103 // Call async methods when in an async method
             var readInTime = outputTask.Wait(budgetMs);
+#pragma warning restore VSTHRD103 // Call async methods when in an async method
             // Остаток бюджета, а не тот же budgetMs: два последовательных ожидания по полному
             // бюджету дали бы 2× на узел и свели бы общий дедлайн обхода на нет.
             var leftMs = Math.Max(0, budgetMs - (int)(DateTime.UtcNow - startedAt).TotalMilliseconds);
@@ -845,7 +847,8 @@ public class ProcessExecutor(ILogger logger)
                 }
             }
 
-            foreach (var line in outputTask.Result.Split('\n'))
+            var outputTaskResult = await outputTask;
+            foreach (var line in outputTaskResult.Split('\n'))
             {
                 if (int.TryParse(line.Trim(), out var childPid) && childPid > 0)
                     children.Add(childPid);

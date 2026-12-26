@@ -51,7 +51,6 @@
         ? $"/{ClockText.Format(SubAgent.TimeLimitSeconds * 1000.0)}"
         : string.Empty;
 
-    /// <summary>Spent of allowed, e.g. "0:45/5:00".</summary>
     private string Text
         => $"{ClockText.Format(ElapsedMs)}{TextLeft}";
 

@@ -49,8 +49,6 @@ public class AfSubAgentOrchestratorStreamingTests
             _promptBuilder.Object,
             _toolManager.Object,
             chatService,
-            _contentFilter.Object,
-            new HttpClient(),
             _commonSettings.Object,
             _retryHandler.Object,
             NullLogger<AfSubAgentOrchestrator>.Instance);

@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Photino.NET;
 using PhotinoApp;
 using PhotinoApp.Host;
+using Shared;
 
 var app = new PhotinoApplication();
 
@@ -21,7 +22,7 @@ window
     .SetSize(1280, 800)
     .SetResizable(true)
     .Center()
-    .SetUserAgent("InvAit app")
+    .SetUserAgent($"{Constants.Name}/{Constants.Version}")
     .SetIgnoreCertificateErrorsEnabled(true)    // работает только на старте
     .SetWebSecurityEnabled(false)               // работает только на старте
     .RegisterCustomSchemeHandler("app", (sender, scheme, url, out contentType) =>
@@ -72,7 +73,8 @@ window
      })
     // Обработчик возвращает управление немедленно: разбор и исполнение запроса уходят
     // в Task.Run, ответ приходит отдельным сообщением (см. WebMessageBridge).
-    .RegisterWebMessageReceivedHandler((sender, message) => {
+    .RegisterWebMessageReceivedHandler((sender, message) =>
+    {
         bridge.OnMessage(message.Message, message.Uri);
         // если BasicEnum.UIReady, то выбирать папку для работы
         // var workspace = window.ShowOpenFolderAsync("Select workspace");

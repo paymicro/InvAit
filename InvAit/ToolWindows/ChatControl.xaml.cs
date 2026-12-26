@@ -12,6 +12,7 @@ using InvAit.Utils;
 using Microsoft.VisualStudio.PlatformUI;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.Web.WebView2.Core;
+using Shared;
 using Shared.Contracts;
 using WV = Microsoft.Web.WebView2.Wpf;
 
@@ -288,7 +289,7 @@ public partial class ChatControl
         _webView.CoreWebView2.Settings.IsZoomControlEnabled = true;
         _webView.CoreWebView2.Settings.IsWebMessageEnabled = true;
         _webView.CoreWebView2.Settings.AreBrowserAcceleratorKeysEnabled = true;
-        _webView.CoreWebView2.Settings.UserAgent = $"VisualStudio/{_vsVersion} ({Vsix.Name}/{Vsix.Version})";
+        _webView.CoreWebView2.Settings.UserAgent = $"VisualStudio/{_vsVersion} ({Constants.Name}/{Constants.Version})";
 
         UpdateTheme();
 

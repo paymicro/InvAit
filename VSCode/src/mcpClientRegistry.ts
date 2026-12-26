@@ -339,7 +339,7 @@ export class McpClientRegistry {
         }
 
         const client = new Client(
-            { name: 'invaitcode', version: '0.1.4' },
+            { name: 'invaitcode', version: '0.1.9' },
             { capabilities: {} },
         );
 

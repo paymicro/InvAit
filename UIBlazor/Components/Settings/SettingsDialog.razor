@@ -164,6 +164,14 @@
                                                                  Min="0" Max="100" Step="1"
                                                                  ShowInfinityAtZero="true" />
 
+                                                    @* 0 means OFF, not "infinitely long answer": the shared ∞ of the
+                                                       other sliders would read as the opposite of what it does. *@
+                                                    <SliderField Label="@SharedResource.MinAnswerCharsPerSubAgent"
+                                                                 @bind-Value="@ProfileManager.ActiveProfile.MinAnswerChars"
+                                                                 Min="0" Max="100" Step="1"
+                                                                 ValueWidth="80px"
+                                                                 ValueFormatter="@(v => v == 0 ? SharedResource.Off : $"{v}")" />
+
                                                     <SliderField Label="@SharedResource.SubAgentExecutionTime"
                                                                  @bind-Value="@ProfileManager.ActiveProfile.MaxExecutionTimePerSubAgent"
                                                                  Min="0" Max="3600" Step="20"

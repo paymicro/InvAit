@@ -69,7 +69,9 @@ approve + execute → append results → repeat. Consequences to keep in mind wh
   branch at start and the loop reads the snapshot, never the live profile. A limit STOPS the branch
   (`SubAgentStopReason`, reported as a trailer for the parent) and does not make it FAILED. The
   token budget is enforced at the turn boundary — it used to be a post-mortem that warned about a
-  budget it never applied.
+  budget it never applied. `MinAnswerChars` is snapshotted the same way but is NOT a stop reason: a
+  branch answer shorter than it (a model that looped inside its reasoning ends on a turn with no
+  text at all) buys another TURN — a hidden user reminder, capped at 2 — and no retry budget.
 
 **Deep documentation lives in [`docs/dev/`](docs/dev/README.md)** — read the relevant file before
 changing a subtle area, and update it in the SAME change. `docs/dev/README.md` owns the index: it

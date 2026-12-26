@@ -41,6 +41,21 @@ jobs:
           dotnet restore UIBlazor/UIBlazor.csproj -p:NuGetAudit=false
           dotnet restore UIBlazor.Tests/UIBlazor.Tests.csproj -p:NuGetAudit=false
           dotnet restore ToolCore.Tests/ToolCore.Tests.csproj -p:NuGetAudit=false
+          dotnet restore VersionSync.Tests/VersionSync.Tests.csproj -p:NuGetAudit=false
+
+      - name: Test VersionSync
+        # The version-sync rules are the one thing whose failure mode is a GREEN build shipping a
+        # VSIX with the previous release's number, so they run in the gate like any other logic.
+        timeout-minutes: 5
+        run: |
+          dotnet test --project VersionSync.Tests/VersionSync.Tests.csproj -c Release --no-restore --timeout 5m
+
+      - name: Version files in sync with Shared/Constants.cs
+        # The hooks run on a local build, so a committed bump that was never built would otherwise
+        # reach master with the manifest still on the previous number. --check writes nothing.
+        timeout-minutes: 5
+        run: |
+          dotnet run --project VersionSync/VersionSync.csproj -c Release --no-restore -- --check
 
       - name: Test & Collect Coverage (UIBlazor)
         # Белый список: считаем покрытие только продуктивной сборки UI.

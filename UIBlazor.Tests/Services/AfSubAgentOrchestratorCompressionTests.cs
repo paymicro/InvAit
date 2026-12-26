@@ -120,8 +120,6 @@ public class AfSubAgentOrchestratorCompressionTests
             _promptBuilder.Object,
             _toolManager.Object,
             _chatService,
-            _contentFilter.Object,
-            new HttpClient(),
             _commonSettings.Object,
             _retryHandler.Object,
             NullLogger<AfSubAgentOrchestrator>.Instance);

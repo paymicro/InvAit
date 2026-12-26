@@ -543,6 +543,12 @@
   <data name="MaxIterationsPerSubAgent" xml:space="preserve">
     <value>Max iterations per sub-agent</value>
   </data>
+  <data name="MinAnswerCharsPerSubAgent" xml:space="preserve">
+    <value>Min answer length per sub-agent</value>
+  </data>
+  <data name="Off" xml:space="preserve">
+    <value>off</value>
+  </data>
   <data name="SubAgentExecutionTime" xml:space="preserve">
     <value>Sub-agent execution time</value>
   </data>

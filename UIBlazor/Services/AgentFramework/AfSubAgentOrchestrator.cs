@@ -17,8 +17,6 @@ public sealed class AfSubAgentOrchestrator(
     ISystemPromptBuilder systemPromptBuilder,
     IToolManager toolManager,
     IChatService chatService,
-    IContentFilter contentFilter,
-    HttpClient httpClient,
     ICommonSettingsProvider commonSettingsProvider,
     IRetryHandler retryHandler,
     ILogger<AfSubAgentOrchestrator> logger) : ISubAgentExecutor
@@ -26,6 +24,13 @@ public sealed class AfSubAgentOrchestrator(
     private const string EmptyResponse = "(Sub-agent returned an empty response.)";
     private const string MissingTasksError =
         "delegate_task requires a non-empty 'tasks' array (each item: task, systemPrompt, allowedTools).";
+
+    /// <summary>
+    /// How many times a branch is reminded that its answer is too short before the run is allowed to
+    /// end on it. A cap is needed because <c>MaxIterationsPerSubAgent = 0</c> means UNLIMITED: without
+    /// it a model that keeps answering "OK" would be reminded forever.
+    /// </summary>
+    private const int MaxStallNudges = 2;
 
     /// <summary>Only mode switching may never be delegated to sub-agents; delegate_task itself
     /// is excluded from GetEnabledTools output and replaced by the depth-aware tool below.</summary>
@@ -262,7 +267,8 @@ public sealed class AfSubAgentOrchestrator(
                 // history of a run that never obeyed the new number.
                 IterationLimit = limits.MaxIterationsPerSubAgent,
                 TokenBudget = limits.MaxTokensPerSubAgent,
-                TimeLimitSeconds = limits.MaxExecutionTimePerSubAgent
+                TimeLimitSeconds = limits.MaxExecutionTimePerSubAgent,
+                MinAnswerChars = limits.MinAnswerChars
             };
 
             toolCall.SubAgents ??= [];
@@ -384,7 +390,8 @@ public sealed class AfSubAgentOrchestrator(
                 uiThrottle,
                 runToken,
                 commonSettingsProvider.Current.MaxRetries,
-                subAgent.IterationLimit > 0 ? subAgent.IterationLimit : int.MaxValue);
+                subAgent.IterationLimit > 0 ? subAgent.IterationLimit : int.MaxValue,
+                subAgent.MinAnswerChars);
 
             run = branch; // published for the catch blocks: they report the notes of this run
 
@@ -458,7 +465,20 @@ public sealed class AfSubAgentOrchestrator(
                     // A plain text turn ends the run - unless the user wrote into the branch
                     // while it streamed: that message must be answered by another turn.
                     if (!HasNewUserMessage(session, revisionBeforeTurn, userIdsBeforeTurn))
+                    {
+                        // ...or the answer is too short to be the deliverable the parent delegated
+                        // for: a model that looped inside its reasoning ends on a turn with no text
+                        // at all, and the parent used to receive "returned an empty response" for a
+                        // run that had spent its whole budget thinking. The reminder is a hidden user
+                        // message, so the next turn is an ordinary turn of the same loop - the
+                        // iteration cap, the token budget, the pause gate and the compression gate
+                        // all apply to it, and no retry budget is spent (a stall is not a failure).
+                        if (TryNudgeStalledAnswer(branch, turn))
+                            continue;
+
                         break;
+                    }
+
                     continue;
                 }
 
@@ -589,12 +609,7 @@ public sealed class AfSubAgentOrchestrator(
             // Drops the turn from the history: the session BY ID first (the mirror removal below
             // then becomes a no-op for the session), then the UI copy. Reusing the object would
             // duplicate its content; keeping it would poison the next request.
-            void Discard()
-            {
-                run.Session.RemoveMessage(turn.Id);
-                run.SubAgent.RemoveMessage(turn);
-                run.SubAgent.NotifyStateChanged();
-            }
+            void Discard() => DiscardTurn(run, turn);
 
             try
             {
@@ -702,6 +717,74 @@ public sealed class AfSubAgentOrchestrator(
                 throw;
             }
         }
+    }
+
+    /// <summary>
+    /// Drops a turn from the branch history: the session BY ID first (the mirror removal then
+    /// becomes a no-op for the session), then the UI copy. Reusing the object would duplicate its
+    /// content; keeping it would poison the next request.
+    /// </summary>
+    /// <param name="notify">
+    /// False when the caller immediately adds a message of its own: two structural notifications on
+    /// one step would make <c>SubAgentView</c> render twice for a single change.
+    /// </param>
+    private static void DiscardTurn(BranchRun run, VisualChatMessage turn, bool notify = true)
+    {
+        run.Session.RemoveMessage(turn.Id);
+        run.SubAgent.RemoveMessage(turn);
+        if (notify)
+            run.SubAgent.NotifyStateChanged();
+    }
+
+    /// <summary>
+    /// Handles a branch turn that ended the run with an answer too short to be a deliverable.
+    /// <returns>True when the loop must run another turn; false when the branch ends here.</returns>
+    private bool TryNudgeStalledAnswer(BranchRun run, VisualChatMessage turn)
+    {
+        var minChars = run.MinAnswerChars;
+        if (minChars <= 0)
+            return false;
+
+        // Nothing at all: the empty-turn path already spent the retry budget and reported it.
+        if (!HasPayload(turn))
+            return false;
+
+        var answer = turn.Content?.Trim() ?? string.Empty;
+        if (answer.Length >= minChars)
+            return false;
+
+        if (run.StallNudgesUsed >= MaxStallNudges)
+        {
+            // The parent has to know the answer it is about to read is not the deliverable: the
+            // reminder count alone cannot say whether the model stalled once or every time.
+            run.AddNote($"(Answer stayed under {minChars} characters after {run.StallNudgesUsed} reminder(s).)");
+            logger.LogWarning(
+                "Sub-agent branch {Index} kept answering under {MinChars} characters; giving up after {Nudges} reminder(s).",
+                run.Index, minChars, run.StallNudgesUsed);
+            return false;
+        }
+
+        // A branch the user cancelled (or whose time limit fired) between the turn and this point
+        // must not receive a reminder: the loop head would unwind on the token anyway, and the
+        // message would stay in a branch that is already over.
+        if (run.Token.IsCancellationRequested)
+            return false;
+
+        if (answer.Length == 0)
+            DiscardTurn(run, turn, notify: false);
+
+        run.StallNudgesUsed++;
+
+        // The wording asks for the RESULT, not for padding: a bare "at least N characters" invites the model to fill the
+        // quota with words instead of answering.
+        var message = AddUserMessage(run.SubAgent,
+            $"<sysem>You may be stuck in a loop of thought. Stop reasoning and give the final result of the task - at least {minChars} chars of concrete answer.</sysem>");
+        message.IsInterject = false; // для UI невидимое сообщение
+
+        logger.LogWarning(
+            "Sub-agent branch {Index} answered {Chars} character(s) (minimum {MinChars}); reminder {Nudge}/{Max}.",
+            run.Index, answer.Length, minChars, run.StallNudgesUsed, MaxStallNudges);
+        return true;
     }
 
     /// <summary>
@@ -1174,7 +1257,8 @@ public sealed class AfSubAgentOrchestrator(
         Throttle uiThrottle,
         CancellationToken token,
         int maxRetries,
-        int iterationLimit)
+        int iterationLimit,
+        int minAnswerChars)
     {
         private readonly List<string> _notes = [];
 
@@ -1196,10 +1280,16 @@ public sealed class AfSubAgentOrchestrator(
         /// <summary>Turn cap of the run (<see cref="int.MaxValue"/> when unlimited).</summary>
         public int IterationLimit { get; } = iterationLimit;
 
+        /// <summary>Minimum answer length of the run, in characters. 0 = disabled.</summary>
+        public int MinAnswerChars { get; } = minAnswerChars;
+
         public int Index { get; } = ticket.Index;
 
         /// <summary>Retry attempts consumed by the WHOLE run.</summary>
         public int RetriesUsed;
+
+        /// <summary>Reminders sent for answers that were too short.</summary>
+        public int StallNudgesUsed;
 
         /// <summary>Appends a note reported to the parent agent together with the answer.</summary>
         public void AddNote(string note) => _notes.Add(note);

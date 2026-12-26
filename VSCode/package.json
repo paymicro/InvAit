@@ -2,7 +2,7 @@
   "name": "invaitcode",
   "displayName": "InvAit",
   "description": "Local AI Chat and agent",
-  "version": "0.1.7",
+  "version": "0.1.9",
   "publisher": "paymicro",
   "license": "MIT",
   "repository": {
@@ -66,9 +66,12 @@
   },
   "scripts": {
     "recreate:wwwroot": "rimraf wwwroot && cpr ../InvAit/UI/wwwroot wwwroot --overwrite",
+    "syncVersion": "dotnet run --project ../VersionSync/VersionSync.csproj -c Release -- --quiet",
+    "prebundle": "npm run syncVersion",
     "vscode:prepublish": "npm run bundle && npm run recreate:wwwroot",
     "vscode:createVsix": "npx @vscode/vsce package",
-    "installVsix": "code --install-extension invaitcode-0.1.5.vsix",
+    "installVsix": "code --install-extension invaitcode-0.1.9.vsix",
+    "precompile": "npm run syncVersion",
     "compile": "tsc -p ./ --noEmit",
     "bundle": "node esbuild.js",
     "watch": "node esbuild.js --watch",

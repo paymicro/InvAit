@@ -58,11 +58,6 @@
     <Compile Include="Utils\Logger.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="InvAitPackage.cs" />
-    <Compile Include="source.extension.cs">
-      <AutoGen>True</AutoGen>
-      <DesignTime>True</DesignTime>
-      <DependentUpon>source.extension.vsixmanifest</DependentUpon>
-    </Compile>
     <Compile Include="ToolWindows\ChatControl.xaml.cs">
       <DependentUpon>ChatControl.xaml</DependentUpon>
     </Compile>
@@ -76,9 +71,6 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="source.extension.vsixmanifest">
-      <SubType>Designer</SubType>
-      <Generator>VsixManifestGenerator</Generator>
-      <LastGenOutput>source.extension.cs</LastGenOutput>
     </None>
   </ItemGroup>
   <ItemGroup>
@@ -140,6 +132,21 @@
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
   <Import Project="$(VSToolsPath)\VSSDK\Microsoft.VsSDK.targets" Condition="'$(VSToolsPath)' != ''" />
+  <!--
+    Writes Shared/Constants.cs' version into the VSIX manifest, AssemblyInfo.cs, package.json,
+    package-lock.json and mcpClientRegistry.ts before anything is compiled or packaged.
+
+    BeforeBuild is early enough: CreateVsixContainer lives in PrepareForRunDependsOn, which runs
+    after Compile, and FindSourceVsixManifest/DetokenizeVsixManifestFile later still — so the
+    manifest this target rewrites is the one that ends up inside the .vsix. It is also late enough
+    not to fire on a design-time build, so opening the editor does not start a dotnet run.
+
+    Called through Exec, NOT through a ProjectReference: AssignDefaultVSIXProjectOutputGroups
+    pulls every referenced project's output into the VSIX, so a reference would ship the tool.
+  -->
+  <Target Name="SyncVersionFiles" BeforeTargets="BeforeBuild">
+    <Exec Command="dotnet run --project &quot;$(MSBuildProjectDirectory)\..\VersionSync\VersionSync.csproj&quot; -c $(Configuration) -- --quiet" />
+  </Target>
   <Target Name="IncludeUIBlazorInVsix" BeforeTargets="_CopyFilesMarkedCopyLocal;_CopyFilesToOutputDirectory;_CopySourceItemsToOutputDirectory">
     <PropertyGroup>
       <BlazorProjectPath>$(SolutionDir)UIBlazor\UIBlazor.csproj</BlazorProjectPath>

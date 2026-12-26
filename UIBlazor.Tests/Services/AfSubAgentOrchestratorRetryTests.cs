@@ -53,8 +53,6 @@ public class AfSubAgentOrchestratorRetryTests
             _promptBuilder.Object,
             _toolManager.Object,
             chatService,
-            _contentFilter.Object,
-            new HttpClient(),
             _commonSettings.Object,
             _retryHandler.Object,
             NullLogger<AfSubAgentOrchestrator>.Instance);
@@ -246,26 +244,38 @@ public class AfSubAgentOrchestratorRetryTests
     }
 
     /// <summary>
-    /// A reasoning-only turn IS an answer: <c>HasPayload</c> counts <c>ReasoningContent</c>, so a
-    /// reasoning model must not burn the whole budget on every successful turn.
+    /// A reasoning-only turn IS payload: <c>HasPayload</c> counts <c>ReasoningContent</c>, so a
+    /// reasoning model must not burn the retry budget on every successful turn. It is NOT an answer
+    /// either - the branch has nothing to hand its parent - so the run is REMINDED and given another
+    /// turn instead (see <c>MinAnswerChars</c>). The reminder is a turn, not an attempt: the retry
+    /// handler is never consulted.
     /// </summary>
     [Fact]
     public async Task ExecuteAsync_ReasoningOnlyTurn_NotRetried()
     {
-        using var chatService = ScriptedChatService.Create(Turns.ReasoningOnly());
+        using var chatService = ScriptedChatService.Create((index, capture) =>
+            index == 0
+                ? Turns.ReasoningOnly()(index, capture)
+                : Turns.Text("sub-agent answer")(index, capture));
         var orchestrator = CreateOrchestrator(chatService.Service);
         var toolCall = CreateToolCall();
 
-        await orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
+        var result = await orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
 
-        Assert.Equal(1, chatService.Calls);
+        // Two TURNS: the reasoning-only one and the answer the reminder bought. No retry was spent.
+        Assert.Equal(2, chatService.Calls);
         _retryHandler.Verify(
             r => r.WaitForRetryAsync(It.IsAny<int>(), It.IsAny<Action<int>>(), It.IsAny<CancellationToken>()),
             Times.Never);
 
         var branch = Assert.Single(toolCall.SubAgents!);
         Assert.Equal(0, branch.RetryAttempt);
-        Assert.Contains(branch.GetMessages(), m => !string.IsNullOrEmpty(m.ReasoningContent));
+        Assert.Contains("sub-agent answer", result.Result);
+
+        // The textless turn was DISCARDED: the wire carries only Content, so an assistant message
+        // with nothing in it would reach the provider as an empty turn.
+        Assert.DoesNotContain(branch.GetMessages(),
+            m => m.Role == ChatMessageRole.Assistant && string.IsNullOrWhiteSpace(m.Content));
     }
 
     /// <summary>

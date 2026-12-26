@@ -106,20 +106,20 @@ namespace UIBlazor.Localization {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to Waiting for the first token.
-        /// </summary>
-        public static string AwaitingFirstToken {
-            get {
-                return ResourceManager.GetString("AwaitingFirstToken", resourceCulture);
-            }
-        }
-        
-        /// <summary>
         ///   Looks up a localized string similar to Auto-scroll to bottom on overflow.
         /// </summary>
         public static string AutoScrollOnOverflow {
             get {
                 return ResourceManager.GetString("AutoScrollOnOverflow", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Waiting for the first token.
+        /// </summary>
+        public static string AwaitingFirstToken {
+            get {
+                return ResourceManager.GetString("AwaitingFirstToken", resourceCulture);
             }
         }
         
@@ -1096,6 +1096,15 @@ namespace UIBlazor.Localization {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Min answer length per sub-agent.
+        /// </summary>
+        public static string MinAnswerCharsPerSubAgent {
+            get {
+                return ResourceManager.GetString("MinAnswerCharsPerSubAgent", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to New Session.
         /// </summary>
         public static string NewSession {
@@ -1119,6 +1128,15 @@ namespace UIBlazor.Localization {
         public static string NoMCP {
             get {
                 return ResourceManager.GetString("NoMCP", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to off.
+        /// </summary>
+        public static string Off {
+            get {
+                return ResourceManager.GetString("Off", resourceCulture);
             }
         }
         

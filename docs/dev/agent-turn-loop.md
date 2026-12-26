@@ -124,6 +124,42 @@ count to its parent, the main agent leaves a terminal technical note. A visible 
 tried and rejected — it is ordinary assistant speech, so the model would read our diagnostic as its
 own last utterance on the next turn.
 
+**A branch answer shorter than `MinAnswerChars` is a STALL, not an answer.** Reasoning counts as
+payload, so a model that loops inside its reasoning ends on a turn with NO text at all and the
+branch ended there — the parent received `(Sub-agent returned an empty response.)` for a run that
+had spent its whole budget thinking. The remedy is another TURN, not another attempt: a hidden user
+reminder is appended and the loop continues, so the iteration cap, the token budget, the pause gate
+and the compression gate all apply to it and no retry budget is spent. Three rules are load-bearing:
+
+- **A turn with no payload at all is NOT nudged.** It already spent the retry budget in
+  `RunBranchTurnAsync`; a reminder would only buy two more calls from a model that has just answered
+  nothing.
+- **A textless turn is DISCARDED before the reminder.** The wire carries only `Content`, so an
+  assistant message with nothing in it would reach the provider as an empty turn. The discard happens
+  only when a reminder actually follows: on the exhausted cap the branch ends and the reasoning stays
+  on screen, which is the only trace of the work that was done.
+- **The reminders are CAPPED** (`MaxStallNudges = 2`), because `MaxIterationsPerSubAgent = 0` means
+  unlimited: without a cap a model that keeps answering `OK` would be reminded forever. When the cap
+  is spent the branch ends on its short answer and a note tells the parent the answer it is about to
+  read is not the deliverable.
+
+The reminder is a hidden user message (`IsInterject = false`), so `SubAgentView` keeps it invisible
+exactly like the initial task message. A user interject wins over it: the message the user wrote is
+the one the next turn must answer. The main agent is not affected — its short answers are visible to
+the user and its empty turns are already retried.
+
+Two consequences worth knowing:
+
+- **A textless turn leaves two user messages in a row.** The turn is discarded, so the wire is
+  `system, user(task), user(reminder)`. That is the only shape the reminder can take: keeping the
+  turn would send an assistant message with empty `content` (reasoning is never replayed), which
+  providers reject. A turn that DID answer shortly keeps its assistant message and alternates
+  normally.
+- **The default is 10, i.e. ON for every profile.** A branch that legitimately answers `Done.` or a
+  bare path now buys up to two extra turns and reports the note. That is the point of the setting —
+  the failure it prevents (a branch that thought for its whole budget and delivered nothing) is
+  silent and expensive — and `0` turns it off for a profile that wants the old behaviour.
+
 **Tool calls are read per turn.** `resultCapture.AccumulatedToolCalls` is reset at the start of
 every turn, so a turn cannot execute the calls of a previous turn. The main agent additionally
 re-reads the capture immediately after the stream, because the last delta and the capture can
@@ -251,7 +287,10 @@ replacing the whole delegation with "The tool call was not executed".
 A branch runs under `MaxIterationsPerSubAgent`, `MaxTokensPerSubAgent` and
 `MaxExecutionTimePerSubAgent` (`0` disables each). All three are **snapshotted onto the
 `SubAgentMessage` when the branch starts** (`IterationLimit`, `TokenBudget`, `TimeLimitSeconds`) and
-the loop reads the snapshot. A badge rendered from the live profile would describe the current
+the loop reads the snapshot. `MinAnswerChars` is snapshotted the same way
+(`SubAgentMessage.MinAnswerChars`) but is NOT a stop reason: it buys another turn (see the stall
+rule above) and only the note it leaves says so. It has no gauge — a minimum length is not a ratio
+of anything. A badge rendered from the live profile would describe the current
 SETTING rather than the run: editing a slider mid-flight, or later, would rewrite the history of a
 branch that never obeyed the new number. `MaxRetries`, `TokensToCompress` and `MaxSubAgentDepth` are
 still read live: they shape behaviour, not a reported number. So is `MaxExecutionTimePerSubAgent` in

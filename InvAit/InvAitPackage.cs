@@ -6,11 +6,12 @@ using Community.VisualStudio.Toolkit;
 using InvAit.ToolWindows;
 using InvAit.Utils;
 using Microsoft.VisualStudio.Shell;
+using Shared;
 
 namespace InvAit;
 
 [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
-[InstalledProductRegistration(Vsix.Name, Vsix.Description, Vsix.Version)]
+[InstalledProductRegistration(Constants.Name, "Simple private LLM chat for Visual Studio", Constants.Version)]
 [Guid(PackageGuids.InvAitPackageString)]
 [ProvideToolWindow(typeof(ChatPane), Style = VsDockStyle.Tabbed, DockedWidth = 300, Window = WindowGuids.DocumentWell, Orientation = ToolWindowOrientation.Right)]
 [ProvideMenuResource("Menus.ctmenu", 1)]

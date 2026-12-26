@@ -78,8 +78,6 @@ public class AfSubAgentOrchestratorResultTests
             promptBuilder,
             toolManager,
             chatService,
-            contentFilter,
-            new HttpClient(),
             commonSettings,
             retryHandler,
             NullLogger<AfSubAgentOrchestrator>.Instance);

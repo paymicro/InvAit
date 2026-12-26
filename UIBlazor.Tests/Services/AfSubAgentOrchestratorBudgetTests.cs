@@ -87,8 +87,6 @@ public class AfSubAgentOrchestratorBudgetTests : IDisposable
             _promptBuilder.Object,
             _toolManager.Object,
             _chatService.Service,
-            _contentFilter.Object,
-            new HttpClient(),
             _commonSettings.Object,
             _retryHandler.Object,
             NullLogger<AfSubAgentOrchestrator>.Instance);

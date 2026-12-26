@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using Community.VisualStudio.Toolkit;
 using Microsoft.VisualStudio.Shell;
+using Shared;
 
 namespace InvAit.Utils;
 
@@ -12,7 +13,7 @@ internal static class Logger
     public static async Task InitializeAsync()
     {
         // Создаем или получаем панель
-        _pane = await VS.Windows.CreateOutputWindowPaneAsync(Vsix.Name);
+        _pane = await VS.Windows.CreateOutputWindowPaneAsync(Constants.Name);
     }
 
     public static void Log(string message, string level = "INFO")

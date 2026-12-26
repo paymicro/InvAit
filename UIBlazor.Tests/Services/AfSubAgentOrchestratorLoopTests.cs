@@ -264,6 +264,181 @@ public class AfSubAgentOrchestratorLoopTests
     }
 
     // ------------------------------------------------------------------------------------
+    // Too-short answers (MinAnswerChars)
+    // ------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// A model that loops inside its reasoning ends on a turn with NO text at all. Reasoning is
+    /// payload, so the turn is not retried as an empty one - the branch used to end there and the
+    /// parent received "(Sub-agent returned an empty response.)" for a run that had spent its whole
+    /// budget thinking. The remedy is another TURN: a hidden user reminder, and the loop continues.
+    /// </summary>
+    [Fact(Timeout = 30000)]
+    public async Task Branch_ShortAnswer_IsRemindedAndGivenAnotherTurn()
+    {
+        using var chat = CreateChat((i, ct) => ShortThenFullAnswerScript(i, ct));
+        var orchestrator = CreateOrchestrator(chat.Service);
+        var toolCall = CreateDelegateTaskCall();
+
+        var result = await orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, chat.Turns);
+
+        // The reminder travels as a user message of the rebuilt wire history.
+        Assert.Contains(chat.Wire(1), m => m.Role == ChatMessageRole.User && m.Content!.Contains("stuck in a loop"));
+
+        // The deliverable is the SECOND answer, not the one-word first one.
+        Assert.Contains("Hello world!", result.Result);
+        Assert.DoesNotContain("OK", result.Result);
+
+        var branch = Assert.Single(toolCall.SubAgents!);
+        Assert.Equal(SubAgentStopReason.None, branch.StopReason);
+        Assert.Equal(10, branch.MinAnswerChars);
+    }
+
+    /// <summary>
+    /// A reasoning-only turn is discarded before the reminder: the wire carries only Content, so an
+    /// assistant message with nothing in it would reach the provider as an empty turn.
+    /// </summary>
+    [Fact(Timeout = 30000)]
+    public async Task Branch_ReasoningOnlyTurn_IsDiscardedAndReminded()
+    {
+        using var chat = CreateChat((i, ct) => ReasoningOnlyThenAnswerScript(i, ct));
+        var orchestrator = CreateOrchestrator(chat.Service);
+        var toolCall = CreateDelegateTaskCall();
+
+        var result = await orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, chat.Turns);
+        Assert.Contains("Hello world!", result.Result);
+
+        var branch = Assert.Single(toolCall.SubAgents!);
+        Assert.DoesNotContain(branch.GetMessages(),
+            m => m.Role == ChatMessageRole.Assistant && string.IsNullOrWhiteSpace(m.Content));
+
+        // The discarded turn left no trace in the request either.
+        Assert.DoesNotContain(chat.Wire(1), m => m.Role == ChatMessageRole.Assistant && string.IsNullOrWhiteSpace(m.Content));
+    }
+
+    /// <summary>
+    /// The reminders are CAPPED: <c>MaxIterationsPerSubAgent = 0</c> means unlimited, so without a
+    /// cap a model that keeps answering "OK" would be reminded forever. When the cap is spent the
+    /// branch ends and the parent is told the answer it is about to read is not the deliverable.
+    /// </summary>
+    [Fact(Timeout = 30000)]
+    public async Task Branch_ShortAnswerForever_StopsAfterTheReminderCap()
+    {
+        using var chat = CreateChat(AlwaysShortAnswerScript);
+        var orchestrator = CreateOrchestrator(chat.Service, profile => profile.MaxIterationsPerSubAgent = 0);
+        var toolCall = CreateDelegateTaskCall();
+
+        var result = await orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
+
+        // One answering turn plus the two reminders it bought.
+        Assert.Equal(3, chat.Turns);
+
+        var branch = Assert.Single(toolCall.SubAgents!);
+        Assert.Equal(SubAgentStopReason.None, branch.StopReason);
+        Assert.Contains("Answer stayed under 10 characters after 2 reminder(s).", result.Result);
+    }
+
+    /// <summary>
+    /// The iteration cap wins over the reminder: the reminder returns to the loop HEAD like an
+    /// interject does, so a cap of 1 cannot buy a second turn.
+    /// </summary>
+    [Fact(Timeout = 30000)]
+    public async Task Branch_IterationCap_AppliesToTheReminderPath()
+    {
+        using var chat = CreateChat((i, ct) => ShortThenFullAnswerScript(i, ct));
+        var orchestrator = CreateOrchestrator(chat.Service, profile => profile.MaxIterationsPerSubAgent = 1);
+        var toolCall = CreateDelegateTaskCall();
+
+        var result = await orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, chat.Turns);
+
+        var branch = Assert.Single(toolCall.SubAgents!);
+        Assert.Equal(SubAgentStopReason.IterationLimit, branch.StopReason);
+        Assert.Contains("stopped at its iteration limit: 1 of 1 turns used", result.Result);
+    }
+
+    /// <summary>
+    /// A user interject wins over the reminder: the message the user wrote is the one the next turn
+    /// must answer, and a second user message on top of it would only dilute it.
+    /// </summary>
+    [Fact(Timeout = 30000)]
+    public async Task Branch_Interject_WinsOverTheReminder()
+    {
+        var toolCall = CreateDelegateTaskCall();
+        using var chat = CreateChat((i, ct) => InterjectAfterShortAnswerScript(
+            i, () => toolCall.SubAgents![0].TryAddInterject("also check the tests"), ct));
+        var orchestrator = CreateOrchestrator(chat.Service);
+
+        await orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, chat.Turns);
+
+        var turn2Wire = chat.Wire(1);
+        Assert.Contains(turn2Wire, m => m.Role == ChatMessageRole.User && m.Content == "also check the tests");
+        Assert.DoesNotContain(turn2Wire, m => m.Role == ChatMessageRole.User && m.Content!.Contains("stuck in a loop"));
+    }
+
+    /// <summary>
+    /// 0 disables the whole mechanism: a short answer ends the branch exactly as it did before.
+    /// </summary>
+    [Fact(Timeout = 30000)]
+    public async Task Branch_MinAnswerCharsDisabled_ShortAnswerEndsTheRun()
+    {
+        using var chat = CreateChat((i, ct) => ShortThenFullAnswerScript(i, ct));
+        var orchestrator = CreateOrchestrator(chat.Service, profile => profile.MinAnswerChars = 0);
+        var toolCall = CreateDelegateTaskCall();
+
+        var result = await orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, chat.Turns);
+        Assert.Contains("OK", result.Result);
+    }
+
+    /// <summary>
+    /// The reminder is a TURN, so the token budget stops it like any other: a branch that crossed its
+    /// budget on the short answer never pays for the turn the reminder would have bought.
+    /// </summary>
+    [Fact(Timeout = 30000)]
+    public async Task Branch_TokenBudget_StopsTheReminderTurn()
+    {
+        using var chat = CreateChat((i, ct) => ShortThenFullAnswerScript(i, ct));
+        var orchestrator = CreateOrchestrator(chat.Service, profile => profile.MaxTokensPerSubAgent = 10);
+        var toolCall = CreateDelegateTaskCall();
+
+        var result = await orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, chat.Turns);
+
+        var branch = Assert.Single(toolCall.SubAgents!);
+        Assert.Equal(SubAgentStopReason.TokenBudget, branch.StopReason);
+        Assert.Contains("stopped at its token budget", result.Result);
+    }
+
+    /// <summary>
+    /// The reminder is our diagnostic, not something the user wrote: it must stay INVISIBLE in
+    /// <c>SubAgentView</c>, which renders only user messages flagged as interjects.
+    /// </summary>
+    [Fact(Timeout = 30000)]
+    public async Task Branch_Reminder_IsNotRenderedAsAUserInterject()
+    {
+        using var chat = CreateChat((i, ct) => ShortThenFullAnswerScript(i, ct));
+        var orchestrator = CreateOrchestrator(chat.Service);
+        var toolCall = CreateDelegateTaskCall();
+
+        await orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
+
+        var branch = Assert.Single(toolCall.SubAgents!);
+        var reminder = Assert.Single(branch.GetMessages(),
+            m => m.Role == ChatMessageRole.User && m.Content!.Contains("stuck in a loop"));
+        Assert.False(reminder.IsInterject);
+    }
+
+    // ------------------------------------------------------------------------------------
     // Token budget across turns
     // ------------------------------------------------------------------------------------
 
@@ -630,6 +805,59 @@ public class AfSubAgentOrchestratorLoopTests
         cancellationToken.ThrowIfCancellationRequested();
     }
 
+    /// <summary>Turn 1 answers in two characters; every later turn answers properly.</summary>
+    private static async IAsyncEnumerable<ChatResponseUpdate> ShortThenFullAnswerScript(
+        int index, CancellationToken cancellationToken)
+    {
+        await Task.Yield();
+        yield return Upd.Text(index == 0 ? "OK" : "Hello world!");
+        yield return Upd.Usage(15 * (index + 1));
+        yield return Upd.Stop();
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>Turn 1 thinks and says nothing; every later turn answers properly.</summary>
+    private static async IAsyncEnumerable<ChatResponseUpdate> ReasoningOnlyThenAnswerScript(
+        int index, CancellationToken cancellationToken)
+    {
+        await Task.Yield();
+
+        if (index == 0)
+            yield return Upd.Reasoning("thinking it through");
+        else
+            yield return Upd.Text("Hello world!");
+
+        yield return Upd.Usage(15 * (index + 1));
+        yield return Upd.Stop();
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>Every turn answers in two characters: the shape of a model stuck in a loop.</summary>
+    private static async IAsyncEnumerable<ChatResponseUpdate> AlwaysShortAnswerScript(
+        int index, CancellationToken cancellationToken)
+    {
+        await Task.Yield();
+        yield return Upd.Text("OK");
+        yield return Upd.Usage(15 * (index + 1));
+        yield return Upd.Stop();
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>Turn 1 answers in two characters; an interject added while it streams forces turn 2.</summary>
+    private static async IAsyncEnumerable<ChatResponseUpdate> InterjectAfterShortAnswerScript(
+        int index, Action addInterject, CancellationToken cancellationToken)
+    {
+        await Task.Yield();
+        yield return Upd.Text(index == 0 ? "OK" : "Hello world!");
+
+        if (index == 0)
+            addInterject();
+
+        yield return Upd.Usage(15 * (index + 1));
+        yield return Upd.Stop();
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
     /// <summary>Cancels the run after the first update of turn 1.</summary>
     private static async IAsyncEnumerable<ChatResponseUpdate> CancelDuringTextTurnScript(
         CancellationTokenSource cts, CancellationToken cancellationToken)
@@ -701,8 +929,6 @@ public class AfSubAgentOrchestratorLoopTests
             _promptBuilder.Object,
             _toolManager.Object,
             chatService,
-            _contentFilter.Object,
-            new HttpClient(),
             _commonSettings.Object,
             _retryHandler.Object,
             NullLogger<AfSubAgentOrchestrator>.Instance);
