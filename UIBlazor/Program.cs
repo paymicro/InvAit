@@ -14,6 +14,7 @@ builder.Services
     .AddScoped<ILocalStorageService, LocalStorageService>()
     .AddScoped<ISessionStore, SessionStore>()
     .AddScoped<IMcpSettingsProvider, McpSettingsProvider>()
+    .AddScoped<ISkillSettingsProvider, SkillSettingsProvider>()
     .AddScoped<IProfileManager, ProfileService>()
     .AddScoped<ICommonSettingsProvider, CommonSettingsProvider>()
     .AddScoped<IVsBridge, VsBridge>()

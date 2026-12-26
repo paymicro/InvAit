@@ -57,6 +57,10 @@ public class ToolExecutor
                 BuiltInToolEnum.GitLog => await GitLogAsync(JsonUtils.DeserializeParameters(vsRequest.Payload)),
                 BuiltInToolEnum.GitDiff => await GitDiffAsync(JsonUtils.DeserializeParameters(vsRequest.Payload)),
                 BasicEnum.OpenFile => await OpenFileInEditorAsync(vsRequest.Payload),
+                // The VS host never creates a file on open (it refuses with "File is not exists"),
+                // so the two intents share one implementation here; the split exists for the
+                // VS Code host, whose open_file DOES create the file.
+                BasicEnum.OpenExistingFile => await OpenFileInEditorAsync(vsRequest.Payload),
                 BasicEnum.OpenFolder => await OpenFolderInExplorerAsync(vsRequest.Payload),
                 // Session storage (files, not localStorage — see SessionFileProtocol).
                 // Task.Run: сессия со скриншотами — мегабайты JSON, а HandleWebMessageAsync
@@ -1256,7 +1260,10 @@ public class ToolExecutor
                 metadataList.Add(new Dictionary<string, string>
                 {
                     { "name", name },
-                    { "description", description }
+                    { "description", description },
+                    // Абсолютный путь — для кнопки «открыть файл скилла» в настройках:
+                    // скиллы лежат в разных папках, одной общей не бывает.
+                    { "filePath", file }
                 });
                 _skillPathByName.Add(name, file);
                 await Logger.LogAsync($"Added skill metadata. {name} - {file}");

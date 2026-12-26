@@ -630,4 +630,66 @@ public partial class SystemPromptBuilderTests
         Assert.Contains("Sub-Agent Delegation", before);
         Assert.DoesNotContain("Sub-Agent Delegation", after);
     }
+
+    [Fact]
+    public async Task PrepareSystemPromptAsync_SkillSettingsSaved_RebuildsPrompt()
+    {
+        // Arrange — a skill is listed, then the user disables it in the settings tab.
+        // Neither the profile nor the code context changes: only the skill settings did,
+        // so without the OnSaved subscription the cached prompt would keep offering it.
+        var skills = new List<SkillMetadata>
+        {
+            new() { Name = "my-skill", Description = "A skill" }
+        };
+        _skillServiceMock.Setup(s => s.GetSkillsMetadataAsync(It.IsAny<CancellationToken>())).ReturnsAsync(skills);
+        _skillServiceMock.Setup(s => s.FormatSkillsForSystemPrompt(skills))
+            .Returns("## Available Skills\n- **my-skill**: A skill");
+        _vsCodeContextServiceMock.SetupGet(v => v.CurrentContext).Returns((VsContext?)null);
+        _ruleServiceMock.Setup(r => r.GetRulesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(string.Empty);
+        _ruleServiceMock.Setup(r => r.GetAgentsMdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(string.Empty);
+
+        var builder = CreateBuilder();
+        var before = await builder.PrepareSystemPromptAsync(AppMode.Agent, TestContext.Current.CancellationToken);
+
+        // The skill is now disabled: the formatter drops it and the provider announces the save.
+        _skillServiceMock.Setup(s => s.FormatSkillsForSystemPrompt(skills)).Returns(string.Empty);
+        _skillSettingsMock.Raise(s => s.OnSaved += null);
+
+        // Act
+        var after = await builder.PrepareSystemPromptAsync(AppMode.Agent, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Contains("my-skill", before);
+        Assert.DoesNotContain("my-skill", after);
+    }
+
+    [Fact]
+    public async Task PrepareSystemPromptAsync_SkillsRefreshedFromDisk_RebuildsPrompt()
+    {
+        // Arrange — скилл появился на диске и пользователь нажал «обновить»: сохранения
+        // настроек не было, но состав списка изменился.
+        _skillServiceMock.Setup(s => s.GetSkillsMetadataAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+        _skillServiceMock.Setup(s => s.FormatSkillsForSystemPrompt(It.IsAny<List<SkillMetadata>>()))
+            .Returns(string.Empty);
+        _vsCodeContextServiceMock.SetupGet(v => v.CurrentContext).Returns((VsContext?)null);
+        _ruleServiceMock.Setup(r => r.GetRulesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(string.Empty);
+        _ruleServiceMock.Setup(r => r.GetAgentsMdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(string.Empty);
+
+        var builder = CreateBuilder();
+        var before = await builder.PrepareSystemPromptAsync(AppMode.Agent, TestContext.Current.CancellationToken);
+
+        var skills = new List<SkillMetadata> { new() { Name = "new-skill", Description = "Appeared on disk" } };
+        _skillServiceMock.Setup(s => s.GetSkillsMetadataAsync(It.IsAny<CancellationToken>())).ReturnsAsync(skills);
+        _skillServiceMock.Setup(s => s.FormatSkillsForSystemPrompt(skills))
+            .Returns("## Available Skills\n- **new-skill**: Appeared on disk");
+        _skillServiceMock.Raise(s => s.OnSkillsChanged += null);
+
+        // Act
+        var after = await builder.PrepareSystemPromptAsync(AppMode.Agent, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.DoesNotContain("new-skill", before);
+        Assert.Contains("new-skill", after);
+    }
 }

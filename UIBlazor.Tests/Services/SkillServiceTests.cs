@@ -3,12 +3,17 @@ namespace UIBlazor.Tests.Services;
 public class SkillServiceTests
 {
     private readonly Mock<IVsBridge> _vsBridgeMock;
+    private readonly Mock<ISkillSettingsProvider> _skillSettingsMock;
     private readonly SkillService _skillService;
 
     public SkillServiceTests()
     {
         _vsBridgeMock = new Mock<IVsBridge>();
-        _skillService = new SkillService(_vsBridgeMock.Object);
+        _skillSettingsMock = new Mock<ISkillSettingsProvider>();
+        // По умолчанию все скиллы включены: большинство тестов ниже про кеш и формат,
+        // а не про фильтрацию.
+        _skillSettingsMock.Setup(x => x.IsEnabled(It.IsAny<string>())).Returns(true);
+        _skillService = new SkillService(_vsBridgeMock.Object, _skillSettingsMock.Object);
     }
 
     [Fact]
@@ -55,6 +60,43 @@ public class SkillServiceTests
         // Assert 2
         Assert.Same(result1, result2); // Must be the exact same list instance due to caching
         _vsBridgeMock.Verify(x => x.ExecuteToolAsync(BasicEnum.GetSkillsMetadata, null), Times.Once); // Should only be called once
+    }
+
+    [Fact]
+    public async Task GetSkillsMetadataAsync_ParsesFilePath()
+    {
+        // Arrange — путь нужен кнопке «открыть файл скилла» в настройках: скиллы лежат
+        // в разных папках, и по имени папку не вычислить.
+        var jsonResponse = @"[
+            { ""name"": ""TestSkill"", ""description"": ""A test skill"", ""filePath"": ""C:/repo/skills/test/SKILL.md"" }
+        ]";
+
+        _vsBridgeMock
+            .Setup(x => x.ExecuteToolAsync(BasicEnum.GetSkillsMetadata, null))
+            .ReturnsAsync(new VsToolResult { Success = true, Result = jsonResponse });
+
+        // Act
+        var result = await _skillService.GetSkillsMetadataAsync(CancellationToken.None);
+
+        // Assert
+        Assert.Single(result);
+        Assert.Equal("C:/repo/skills/test/SKILL.md", result[0].FilePath);
+    }
+
+    [Fact]
+    public async Task GetSkillsMetadataAsync_WithoutFilePath_LeavesItEmpty()
+    {
+        // Arrange — старый хост не отдаёт filePath: это не ошибка, просто кнопки не будет.
+        _vsBridgeMock
+            .Setup(x => x.ExecuteToolAsync(BasicEnum.GetSkillsMetadata, null))
+            .ReturnsAsync(new VsToolResult { Success = true, Result = @"[{ ""name"": ""TestSkill"", ""description"": ""Desc"" }]" });
+
+        // Act
+        var result = await _skillService.GetSkillsMetadataAsync(CancellationToken.None);
+
+        // Assert
+        Assert.Single(result);
+        Assert.Equal(string.Empty, result[0].FilePath);
     }
 
     [Fact]
@@ -250,6 +292,90 @@ public class SkillServiceTests
     }
 
     [Fact]
+    public void FormatSkillsForSystemPrompt_DisabledSkill_IsExcluded()
+    {
+        // Arrange
+        _skillSettingsMock.Setup(x => x.IsEnabled("DisabledSkill")).Returns(false);
+        var skills = new List<SkillMetadata>
+        {
+            new() { Name = "EnabledSkill", Description = "DescA" },
+            new() { Name = "DisabledSkill", Description = "DescB" }
+        };
+
+        // Act
+        var result = _skillService.FormatSkillsForSystemPrompt(skills);
+
+        // Assert - включённый остался, отключённый исчез из промпта
+        Assert.Contains("**EnabledSkill**: DescA", result);
+        Assert.DoesNotContain("DisabledSkill", result);
+    }
+
+    [Fact]
+    public void FormatSkillsForSystemPrompt_AllSkillsDisabled_ReturnsEmptyString()
+    {
+        // Arrange
+        _skillSettingsMock.Setup(x => x.IsEnabled(It.IsAny<string>())).Returns(false);
+        var skills = new List<SkillMetadata>
+        {
+            new() { Name = "SkillA", Description = "DescA" }
+        };
+
+        // Act
+        var result = _skillService.FormatSkillsForSystemPrompt(skills);
+
+        // Assert - секция не должна остаться пустым заголовком «Available Skills»
+        Assert.Equal(string.Empty, result);
+    }
+
+    [Fact]
+    public async Task LoadSkillContentMarkDownAsync_DisabledSkill_IsRefusedWithoutCallingHost()
+    {
+        // Arrange
+        _skillSettingsMock.Setup(x => x.IsEnabled("DisabledSkill")).Returns(false);
+
+        // Act
+        var args = JsonUtils.SerializeCompact(new { skillName = "DisabledSkill" });
+        var result = await _skillService.LoadSkillContentMarkDownAsync(args, CancellationToken.None);
+
+        // Assert - отказ ДО похода в хост: отключённый скилл не читается с диска вообще
+        Assert.False(result.Success);
+        Assert.Contains("DisabledSkill", result.ErrorMessage);
+        Assert.Contains("disabled", result.ErrorMessage);
+        _vsBridgeMock.Verify(
+            x => x.ExecuteToolAsync(BasicEnum.ReadSkillContent, It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task LoadSkillContentMarkDownAsync_DisabledSkillWithFileName_IsRefused()
+    {
+        // Arrange - отказ распространяется и на файлы внутри папки скилла
+        _skillSettingsMock.Setup(x => x.IsEnabled("DisabledSkill")).Returns(false);
+
+        // Act
+        var args = JsonUtils.SerializeCompact(new { skillName = "DisabledSkill", fileName = "references/api.md" });
+        var result = await _skillService.LoadSkillContentMarkDownAsync(args, CancellationToken.None);
+
+        // Assert
+        Assert.False(result.Success);
+        _vsBridgeMock.Verify(
+            x => x.ExecuteToolAsync(BasicEnum.ReadSkillContent, It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public void IsSkillEnabled_DelegatesToSettingsProvider()
+    {
+        // Arrange
+        _skillSettingsMock.Setup(x => x.IsEnabled("off-skill")).Returns(false);
+        _skillSettingsMock.Setup(x => x.IsEnabled("on-skill")).Returns(true);
+
+        // Act & Assert - единственная точка решения «скилл отключён»
+        Assert.False(_skillService.IsSkillEnabled("off-skill"));
+        Assert.True(_skillService.IsSkillEnabled("on-skill"));
+    }
+
+    [Fact]
     public async Task RefreshCacheAsync_ClearsBothCaches()
     {
         // Arrange
@@ -269,13 +395,51 @@ public class SkillServiceTests
         _vsBridgeMock.Invocations.Clear();
 
         // Act
-        await _skillService.RefreshCacheAsync(CancellationToken.None);
+        var refreshed = await _skillService.RefreshCacheAsync(CancellationToken.None);
 
-        // Refresh calls GetSkillsMetadataAsync internally once
+        // Refresh calls GetSkillsMetadataAsync internally once and returns the fresh list,
+        // so the settings tab does not have to read it a second time.
         _vsBridgeMock.Verify(x => x.ExecuteToolAsync(BasicEnum.GetSkillsMetadata, null), Times.Once);
+        Assert.Single(refreshed);
+        Assert.Equal("MetadataSkill", refreshed[0].Name);
 
         // Request content again to verify cache was cleared
         await _skillService.LoadSkillContentAsync("path1", CancellationToken.None);
         _vsBridgeMock.Verify(x => x.ExecuteToolAsync(BasicEnum.ReadSkillContent, It.IsAny<string>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task RefreshCacheAsync_RaisesOnSkillsChanged()
+    {
+        // Arrange — состав списка меняется без сохранения настроек, поэтому потребители
+        // (кэш промпта, слэш-меню) узнают об этом только через это событие.
+        _vsBridgeMock
+            .Setup(x => x.ExecuteToolAsync(BasicEnum.GetSkillsMetadata, null))
+            .ReturnsAsync(new VsToolResult { Success = true, Result = @"[{ ""name"": ""MetadataSkill"" }]" });
+        var raised = 0;
+        _skillService.OnSkillsChanged += () => raised++;
+
+        // Act
+        await _skillService.RefreshCacheAsync(CancellationToken.None);
+
+        // Assert
+        Assert.Equal(1, raised);
+    }
+
+    [Fact]
+    public async Task LoadSkillContentAsync_DisabledSkill_ReturnsNullWithoutCallingHost()
+    {
+        // Arrange — метод публичный, поэтому guard есть и здесь, а не только в
+        // LoadSkillContentMarkDownAsync.
+        _skillSettingsMock.Setup(x => x.IsEnabled("DisabledSkill")).Returns(false);
+
+        // Act
+        var result = await _skillService.LoadSkillContentAsync("DisabledSkill", CancellationToken.None);
+
+        // Assert
+        Assert.Null(result);
+        _vsBridgeMock.Verify(
+            x => x.ExecuteToolAsync(BasicEnum.ReadSkillContent, It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 }

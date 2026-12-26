@@ -403,6 +403,15 @@ namespace UIBlazor.Localization {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Skill &apos;{0}&apos; is disabled in settings.
+        /// </summary>
+        public static string CommandSkillDisabled {
+            get {
+                return ResourceManager.GetString("CommandSkillDisabled", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to Skill &apos;{0}&apos; not found.
         /// </summary>
         public static string CommandSkillNotFound {
@@ -1132,6 +1141,15 @@ namespace UIBlazor.Localization {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to No skills found. Add a *SKILL.md file under .agents/skills/ or ~/.agents/skills/..
+        /// </summary>
+        public static string NoSkills {
+            get {
+                return ResourceManager.GetString("NoSkills", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to off.
         /// </summary>
         public static string Off {
@@ -1164,6 +1182,15 @@ namespace UIBlazor.Localization {
         public static string OpenRules {
             get {
                 return ResourceManager.GetString("OpenRules", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Open the skill file.
+        /// </summary>
+        public static string OpenSkillFile {
+            get {
+                return ResourceManager.GetString("OpenSkillFile", resourceCulture);
             }
         }
         
@@ -1308,6 +1335,15 @@ namespace UIBlazor.Localization {
         public static string Ready {
             get {
                 return ResourceManager.GetString("Ready", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Refresh skills.
+        /// </summary>
+        public static string RefreshSkills {
+            get {
+                return ResourceManager.GetString("RefreshSkills", resourceCulture);
             }
         }
         
@@ -1515,6 +1551,24 @@ namespace UIBlazor.Localization {
         public static string ShowMore {
             get {
                 return ResourceManager.GetString("ShowMore", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Skills.
+        /// </summary>
+        public static string Skills {
+            get {
+                return ResourceManager.GetString("Skills", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Failed to load the skills list. See the output window for details..
+        /// </summary>
+        public static string SkillsLoadFailed {
+            get {
+                return ResourceManager.GetString("SkillsLoadFailed", resourceCulture);
             }
         }
         

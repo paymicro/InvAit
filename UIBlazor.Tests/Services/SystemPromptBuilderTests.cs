@@ -10,6 +10,7 @@ public partial class SystemPromptBuilderTests
     private readonly Mock<ISkillService> _skillServiceMock;
     private readonly Mock<IRuleService> _ruleServiceMock;
     private readonly Mock<IContextService> _vsCodeContextServiceMock;
+    private readonly Mock<ISkillSettingsProvider> _skillSettingsMock;
 
     public SystemPromptBuilderTests()
     {
@@ -18,6 +19,7 @@ public partial class SystemPromptBuilderTests
         _skillServiceMock = new Mock<ISkillService>();
         _ruleServiceMock = new Mock<IRuleService>();
         _vsCodeContextServiceMock = new Mock<IContextService>();
+        _skillSettingsMock = new Mock<ISkillSettingsProvider>();
 
         // Setup default profile with all prompt sections enabled
         _profileManagerMock.SetupGet(p => p.ActiveProfile).Returns(new ConnectionProfile
@@ -46,7 +48,8 @@ public partial class SystemPromptBuilderTests
             _toolManagerMock.Object,
             _skillServiceMock.Object,
             _ruleServiceMock.Object,
-            _vsCodeContextServiceMock.Object
+            _vsCodeContextServiceMock.Object,
+            _skillSettingsMock.Object
         );
     }
 }

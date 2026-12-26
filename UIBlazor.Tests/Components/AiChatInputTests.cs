@@ -73,6 +73,9 @@ public class AiChatInputTests : BunitContext
         _mockVsCodeContextService.Setup(x => x.CurrentContext).Returns(_vsCodeContext);
         _mockSkillService.Setup(x => x.GetSkillsMetadataAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync([]);
+        // Настоящий сервис считает включённым всё, чего нет в списке отключённых;
+        // у мока default(bool) = false отфильтровал бы все скиллы из слэш-меню.
+        _mockSkillService.Setup(x => x.IsSkillEnabled(It.IsAny<string>())).Returns(true);
 
         // Setup content filter mock — pass through content unchanged by default
         _mockContentFilter.Setup(x => x.Filter(It.IsAny<string>(), It.IsAny<string>()))
@@ -1091,6 +1094,55 @@ public class AiChatInputTests : BunitContext
         Assert.Equal(2, hintItems.Count);
         Assert.Contains("skill-helper", hintItems[0].TextContent);
         Assert.Contains("my-skill", hintItems[1].TextContent);
+    }
+
+    [Fact]
+    public async Task SkillsRefreshedFromDisk_MenuShowsNewSkill()
+    {
+        // Arrange — скилл появился на диске и пользователь нажал «обновить» в настройках:
+        // состав списка меняется без перезагрузки WebView.
+        var cut = Render<AiChatInput>();
+        _mockSkillService.Setup(x => x.GetSkillsMetadataAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new SkillMetadata { Name = "new-skill", Description = "Appeared on disk" }]);
+
+        // Act — событие сервиса, а не повторный рендер
+        await cut.InvokeAsync(() =>
+        {
+            _mockSkillService.Raise(x => x.OnSkillsChanged += null);
+            return Task.CompletedTask;
+        });
+
+        var textarea = cut.Find("textarea.text-input");
+        await cut.InvokeAsync(() => textarea.Input("/new"));
+
+        // Assert
+        var hintItems = cut.FindAll(".hint-item");
+        Assert.Single(hintItems);
+        Assert.Contains("new-skill", hintItems[0].TextContent);
+    }
+
+    [Fact]
+    public async Task Slash_HidesDisabledSkill_FromMenu()
+    {
+        // Arrange — скилл отключён в настройках: в слэш-меню его быть не должно,
+        // а включённый рядом — остаётся.
+        _mockSkillService.Setup(x => x.GetSkillsMetadataAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new SkillMetadata { Name = "enabled-skill", Description = "A" },
+                new SkillMetadata { Name = "disabled-skill", Description = "B" }
+            ]);
+        _mockSkillService.Setup(x => x.IsSkillEnabled("disabled-skill")).Returns(false);
+        var cut = Render<AiChatInput>();
+        var textarea = cut.Find("textarea.text-input");
+
+        // Act
+        await cut.InvokeAsync(() => textarea.Input("/skill"));
+
+        // Assert
+        var hintItems = cut.FindAll(".hint-item");
+        Assert.Single(hintItems);
+        Assert.Contains("enabled-skill", hintItems[0].TextContent);
     }
 
     [Fact]

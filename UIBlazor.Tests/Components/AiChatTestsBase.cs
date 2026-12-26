@@ -34,6 +34,7 @@ public abstract class AiChatTestsBase : BunitContext
     protected readonly Mock<IVsBridge> MockVsBridge;
     protected readonly Mock<IJSRuntime> MockJsRuntime;
     protected readonly Mock<IToolCallHandler> MockToolCallHandler;
+    protected readonly Mock<ISkillService> MockSkillService;
 
     /// <summary>The logger the component subscribes to: a test logs through it to drive the error note.</summary>
     protected readonly UiErrorLogger ErrorLogger;
@@ -51,6 +52,10 @@ public abstract class AiChatTestsBase : BunitContext
         MockVsBridge = new Mock<IVsBridge>();
         MockJsRuntime = new Mock<IJSRuntime>();
         MockToolCallHandler = new Mock<IToolCallHandler>();
+        MockSkillService = new Mock<ISkillService>();
+        // Настоящий сервис считает включённым всё, чего нет в списке отключённых;
+        // у мока default(bool) = false отклонил бы любую слэш-команду скилла.
+        MockSkillService.Setup(x => x.IsSkillEnabled(It.IsAny<string>())).Returns(true);
         ErrorLogger = new UiErrorLogger(new Mock<IJSRuntime>().Object);
 
         // The turn loop owns the tool batch: approvals are prepared once and the batch runs
@@ -111,7 +116,7 @@ public abstract class AiChatTestsBase : BunitContext
         Services.AddSingleton<IRetryHandler>(new ImmediateRetryHandler());
         Services.AddSingleton(MockToolCallHandler.Object);
         Services.AddSingleton(new Mock<ISubAgentExecutor>().Object);
-        Services.AddSingleton(new Mock<ISkillService>().Object);
+        Services.AddSingleton(MockSkillService.Object);
 
         // Add Radzen components
         Services.AddRadzenComponents();

@@ -264,6 +264,24 @@
   <data name="NoMCP" xml:space="preserve">
     <value>No MCP servers configured. Click "Open mcp.json" to add servers.</value>
   </data>
+  <data name="Skills" xml:space="preserve">
+    <value>Skills</value>
+  </data>
+  <data name="NoSkills" xml:space="preserve">
+    <value>No skills found. Add a *SKILL.md file under .agents/skills/ or ~/.agents/skills/.</value>
+  </data>
+  <data name="RefreshSkills" xml:space="preserve">
+    <value>Refresh skills</value>
+  </data>
+  <data name="SkillsLoadFailed" xml:space="preserve">
+    <value>Failed to load the skills list. See the output window for details.</value>
+  </data>
+  <data name="OpenSkillFile" xml:space="preserve">
+    <value>Open the skill file</value>
+  </data>
+  <data name="CommandSkillDisabled" xml:space="preserve">
+    <value>Skill '{0}' is disabled in settings</value>
+  </data>
   <data name="RefreshTools" xml:space="preserve">
     <value>Refresh tools</value>
   </data>

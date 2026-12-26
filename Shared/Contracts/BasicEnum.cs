@@ -47,5 +47,10 @@ public static class BasicEnum
     public const string LogError            = "log_error";              // fire-and-forget: UI -> host log (без ответа)
     public const string SkipSSL             = "skip_ssl_validation";
     public const string OpenFile            = "open_file";
+    // Открыть СУЩЕСТВУЮЩИЙ файл: в VS Code-хосте open_file создаёт файл и папку,
+    // если их нет (это нужно кнопке «Open rules» и свежесозданным файлам). Для пути,
+    // взятого из КЕША (метаданные скиллов живут 2 минуты), создание — это воскрешение
+    // удалённого пользователем файла, поэтому намерения разделены.
+    public const string OpenExistingFile    = "open_existing_file";
     public const string OpenFolder          = "open_folder";
 }

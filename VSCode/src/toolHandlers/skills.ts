@@ -101,7 +101,7 @@ function collectSkillFiles(dirPath: string, skills: { name: string; filePath: st
 export function getSkillsMetadata(params: any, workspaceRoot: string): ToolResult {
     try {
         const skillFiles = findSkillFiles(workspaceRoot);
-        const metadataList: { name: string; description: string }[] = [];
+        const metadataList: { name: string; description: string; filePath: string }[] = [];
 
         for (const skill of skillFiles) {
             try {
@@ -112,7 +112,9 @@ export function getSkillsMetadata(params: any, workspaceRoot: string): ToolResul
 
                 if (!name || !description) continue;
 
-                metadataList.push({ name, description });
+                // Абсолютный путь — для кнопки «открыть файл скилла» в настройках:
+                // скиллы лежат в разных папках, одной общей не бывает.
+                metadataList.push({ name, description, filePath: skill.filePath });
             } catch {
                 continue;
             }

@@ -210,7 +210,7 @@ public class AiChatAutoScrollTests : AiChatTestsBase
             CommonOptions.AutoScrollOnOverflow = false;
             return Task.CompletedTask;
         });
-        await Task.Delay(50);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
 
         // Assert - no arm: the value is read at the next arm, and arming here would attach the
         // watcher to the sessions list.

@@ -1,0 +1,141 @@
+@inherits RadzenComponent
+
+<RadzenStack Gap="0.5rem">
+    @* Кнопки «открыть папку скиллов» здесь намеренно нет: скиллы лежат в РАЗНЫХ папках
+       (локальные в решении, глобальные в ~/.agents/skills), и одна кнопка угадывала бы
+       не ту — открывать надо файл конкретного скилла. *@
+    <RadzenStack Orientation="Orientation.Horizontal" Gap="0.3rem" JustifyContent="JustifyContent.End">
+        <RadzenButton Icon="refresh" IsBusy="@_reloading" ButtonStyle="ButtonStyle.Light" Size="ButtonSize.Small"
+                      title="@SharedResource.RefreshSkills" Click="@OnReloadSkills" />
+    </RadzenStack>
+
+    @if (_reloading)
+    {
+        <RadzenStack AlignItems="AlignItems.Center">
+            <i class="fa-solid fa-sync fa-spin" style="font-size: 40px;" />
+        </RadzenStack>
+    }
+    else if (_loadFailed)
+    {
+        <RadzenText TextStyle="TextStyle.Caption" class="server-error-text">
+            @SharedResource.SkillsLoadFailed
+        </RadzenText>
+    }
+    else if (_skills.Count == 0)
+    {
+        <RadzenText TextStyle="TextStyle.Caption">
+            @SharedResource.NoSkills
+        </RadzenText>
+    }
+    else
+    {
+        @foreach (var skill in _skills)
+        {
+            <RadzenStack Orientation="Orientation.Vertical" JustifyContent="JustifyContent.SpaceBetween">
+                <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center">
+                    <CheckBox Text="@skill.Name" Value="@IsEnabled(skill)"
+                              ValueChanged="@(enabled => OnSkillToggledAsync(skill, enabled))" />
+                    @if (!string.IsNullOrWhiteSpace(skill.FilePath))
+                    {
+                        <RadzenButton Icon="edit_note" Size="ButtonSize.ExtraSmall" ButtonStyle="ButtonStyle.Base"
+                                      title="@SharedResource.OpenSkillFile"
+                                      Click="@(() => OnOpenSkillFile(skill))" />
+                    }
+                </RadzenStack>
+                <RadzenText TextStyle="TextStyle.Caption" class="tool-description">@skill.Description</RadzenText>
+            </RadzenStack>
+        }
+    }
+</RadzenStack>
+
+@code {
+    [Inject] ISkillService SkillService { get; set; } = null!;
+    [Inject] ISkillSettingsProvider SkillSettingsProvider { get; set; } = null!;
+    [Inject] IVsBridge VsBridge { get; set; } = null!;
+    [Inject] ILogger<SkillsSettingsTab> Logger { get; set; } = null!;
+    [Inject] NotificationService NotificationService { get; set; } = null!;
+    [Inject] UiErrorLogger UiErrorLogger { get; set; } = null!;
+
+    private List<SkillMetadata> _skills = [];
+    private bool _reloading;
+    private bool _loadFailed;
+
+    /// <summary>
+    /// Чекбокс показывает состояние из настроек, а не из метаданных: сам скилл — это файл на
+    /// диске, у него нет поля «включён», и один и тот же список кормит и эту вкладку, и слэш-меню.
+    /// </summary>
+    private bool IsEnabled(SkillMetadata skill) => SkillSettingsProvider.IsEnabled(skill.Name);
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadSkillsAsync();
+    }
+
+    private async Task LoadSkillsAsync()
+    {
+        try
+        {
+            // GetSkillsMetadataAsync отдаёт ВСЕ скиллы, включая отключённые — иначе включить
+            // обратно было бы нечего.
+            _skills = await SkillService.GetSkillsMetadataAsync(CancellationToken.None) ?? [];
+            _loadFailed = false;
+        }
+        catch (Exception ex)
+        {
+            // Пустое состояние здесь было бы враньём: «Добавьте файл *SKILL.md» при
+            // неответившем хосте отправляет искать то, что уже есть.
+            Logger.LogError(ex, "Failed to load skills");
+            _loadFailed = true;
+        }
+    }
+
+    private async Task OnSkillToggledAsync(SkillMetadata skill, bool enabled)
+    {
+        await SkillSettingsProvider.SetSkillEnabledAsync(skill.Name, enabled);
+    }
+
+    private async Task OnReloadSkills()
+    {
+        _reloading = true;
+        StateHasChanged();
+        try
+        {
+            // RefreshCacheAsync сам возвращает свежий список — второй вызов
+            // GetSkillsMetadataAsync был бы лишним.
+            _skills = await SkillService.RefreshCacheAsync(CancellationToken.None) ?? [];
+            _loadFailed = false;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to refresh skills");
+            _loadFailed = true;
+        }
+        finally
+        {
+            _reloading = false;
+            StateHasChanged();
+        }
+    }
+
+    /// <summary>
+    /// Открыть SKILL.md конкретного скилла. Путь АБСОЛЮТНЫЙ и приходит из метаданных:
+    /// скиллы лежат в разных папках, и вычислять папку по имени было бы угадыванием.
+    /// <para>
+    /// Через <see cref="VsBridgeExtensions.OpenExistingFileInIdeAsync"/> (а НЕ OpenFileInIdeAsync):
+    /// путь взят из кеша метаданных, живущего 2 минуты, а VS Code-хост в open_file СОЗДАЁТ
+    /// файл, если его нет — удалённый пользователем скилл воскрес бы пустым SKILL.md.
+    /// Пустой путь отсекается там же: path.join(workspaceRoot, '') — это сам воркспейс.
+    /// </para>
+    /// </summary>
+    private async Task OnOpenSkillFile(SkillMetadata skill)
+    {
+        var result = await VsBridge.OpenExistingFileInIdeAsync(skill.FilePath);
+        if (!result.Success)
+        {
+            // Молчаливый отказ читается как «кнопка не работает»: файл могли удалить
+            // после того, как метаданные попали в кеш.
+            NotificationService.NotifyError(UiErrorLogger, SharedResource.OpenSkillFile, result.ErrorMessage,
+                "OpenSkillFile", showProgress: false);
+        }
+    }
+}

@@ -179,6 +179,12 @@ public class HeadlessMocker
                     ]
                 }),
             },
+            // Кнопка «открыть файл скилла» в настройках: без этой ветки клик в headless-режиме
+            // всегда показывал бы «WebView2 API not found.» — мок же сам объявляет FilePath.
+            BasicEnum.OpenFile or BasicEnum.OpenExistingFile => new VsToolResult
+            {
+                Result = "Opened (headless)"
+            },
             BasicEnum.GetSkillsMetadata => new VsToolResult
             {
                 Result = JsonUtils.Serialize(new List<SkillMetadata>
@@ -186,7 +192,8 @@ public class HeadlessMocker
                     new()
                     {
                         Name = "test-skill",
-                        Description = "Test skill for headless UI testing without VS"
+                        Description = "Test skill for headless UI testing without VS",
+                        FilePath = "C:/headless/skills/test-skill/SKILL.md"
                     }
                 })
             },

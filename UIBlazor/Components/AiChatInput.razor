@@ -311,6 +311,14 @@
                 continue;
             }
 
+            // Отключённый в настройках скилл не предлагается. Спрашиваем сервис на КАЖДОМ
+            // вводе, а не при инициализации: настройки меняются в том же окне, и меню
+            // обязано слушаться без перезагрузки WebView.
+            if (!SkillService.IsSkillEnabled(skill.Name))
+            {
+                continue;
+            }
+
         yield return new CommandSuggestion(skill.Name, skill.Description, "fa-solid fa-wand-magic-sparkles", IsSkill: true);
         }
     }
@@ -593,6 +601,9 @@
         SyncLocalFlags();
         ChatService.SessionChanged += HandlePropertyChanged;
         ProfileManager.PropertyChanged += HandlePropertyChanged;
+        // Список скиллов меняется без перезагрузки окна: файл появился на диске и пользователь
+        // нажал «обновить» в настройках. Без подписки меню осталось бы со старым составом.
+        SkillService.OnSkillsChanged += OnSkillsChanged;
 
         try
         {
@@ -685,6 +696,33 @@
 
         ChatService.SessionChanged -= HandlePropertyChanged;
         ProfileManager.PropertyChanged -= HandlePropertyChanged;
+        SkillService.OnSkillsChanged -= OnSkillsChanged;
+    }
+
+    /// <summary>
+    /// Скиллы перечитаны с диска (кнопка обновления в настройках): перечитываем свой список,
+    /// чтобы меню показало новые и убрало удалённые.
+    /// <para>
+    /// Событие синхронное (Action), а чтение — асинхронное, поэтому запуск без ожидания;
+    /// продолжение наблюдает сбой, чтобы он не стал unobserved task exception.
+    /// </para>
+    /// </summary>
+    private void OnSkillsChanged()
+    {
+        ReloadSkillsAsync().ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+    }
+
+    private async Task ReloadSkillsAsync()
+    {
+        try
+        {
+            _skills = await SkillService.GetSkillsMetadataAsync(CancellationToken.None) ?? [];
+            await InvokeAsync(StateHasChanged);
+        }
+        catch
+        {
+            // Скиллы недоступны — оставляем то, что уже есть.
+        }
     }
 
     private void OnModeChanged()

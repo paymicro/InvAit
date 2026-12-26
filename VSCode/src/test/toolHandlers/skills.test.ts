@@ -6,6 +6,7 @@
 import * as chai from 'chai';
 import chaiAsPromised = require('chai-as-promised');
 import * as sinon from 'sinon';
+import * as path from 'path';
 import { fsStub, osStub, toolHandlers, dirent, WORKSPACE, resetStubs } from './setup';
 
 chai.use(chaiAsPromised);
@@ -39,6 +40,12 @@ describe('skills', () => {
             expect(parsed).to.have.length(1);
             expect(parsed[0].name).to.equal('My Skill');
             expect(parsed[0].description).to.equal('A test skill');
+            // Абсолютный путь — для кнопки «открыть файл скилла» в настройках:
+            // скиллы лежат в разных папках, одной общей не бывает. Абсолютность
+            // обязательна: относительный путь хост резолвил бы от воркспейса,
+            // а глобальный скилл лежит в ~/.agents/skills.
+            expect(parsed[0].filePath).to.be.a('string').and.not.be.empty;
+            expect(path.isAbsolute(parsed[0].filePath)).to.be.true;
         });
 
         it('should skip skills without name or description', () => {

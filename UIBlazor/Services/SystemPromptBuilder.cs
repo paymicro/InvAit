@@ -45,7 +45,8 @@ public class SystemPromptBuilder : ISystemPromptBuilder
         IToolManager toolManager,
         ISkillService skillService,
         IRuleService ruleService,
-        IContextService сontextService)
+        IContextService сontextService,
+        ISkillSettingsProvider skillSettings)
     {
         _profileManager = profileManager;
         _toolManager = toolManager;
@@ -57,6 +58,15 @@ public class SystemPromptBuilder : ISystemPromptBuilder
 
         // Any profile edit (prompt text, section toggles, ...) changes the prompt content.
         profileManager.PropertyChanged += OnProfileChanged;
+
+        // Toggling a skill in settings changes the "Available Skills" section without touching
+        // the profile or the code context — without this the cached prompt would keep offering
+        // a skill the user just disabled (and hide one just re-enabled).
+        skillSettings.OnSaved += InvalidatePromptCache;
+
+        // The list itself changes without a save when a skill file appears or disappears on disk
+        // and the user presses refresh — the same staleness, a different trigger.
+        skillService.OnSkillsChanged += InvalidatePromptCache;
     }
 
     /// <summary>
@@ -195,6 +205,11 @@ public class SystemPromptBuilder : ISystemPromptBuilder
 
     /// <summary>
     /// Skills metadata section, or empty if disabled.
+    /// <para>
+    /// <see cref="ISkillService.GetSkillsMetadataAsync"/> returns EVERY skill on disk (the settings
+    /// tab and the slash menu need the disabled ones too); the filtering happens inside
+    /// <see cref="ISkillService.FormatSkillsForSystemPrompt"/>.
+    /// </para>
     /// </summary>
     private async Task<string> BuildSkillsSectionAsync(CancellationToken cancellationToken)
     {

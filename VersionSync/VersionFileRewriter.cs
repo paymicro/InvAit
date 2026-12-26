@@ -216,7 +216,7 @@ public static class VersionFileRewriter
 
         var identity = doc.Descendants().FirstOrDefault(e => e.Name.LocalName == "Identity")
             ?? throw new VersionSyncException("source.extension.vsixmanifest: no <Identity> element after the rewrite.");
-        
+
         var actual = (string?)identity.Attribute("Version");
         if (actual != version)
         {

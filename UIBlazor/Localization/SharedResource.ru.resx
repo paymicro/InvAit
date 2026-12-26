@@ -264,6 +264,24 @@
   <data name="NoMCP" xml:space="preserve">
     <value>Серверы MCP не настроены. Нажмите «Открыть mcp.json», чтобы добавить серверы.</value>
   </data>
+  <data name="Skills" xml:space="preserve">
+    <value>Скиллы</value>
+  </data>
+  <data name="NoSkills" xml:space="preserve">
+    <value>Скиллы не найдены. Добавьте файл *SKILL.md в .agents/skills/ или ~/.agents/skills/.</value>
+  </data>
+  <data name="RefreshSkills" xml:space="preserve">
+    <value>Обновить список скиллов</value>
+  </data>
+  <data name="SkillsLoadFailed" xml:space="preserve">
+    <value>Не удалось загрузить список скиллов. Подробности — в окне вывода.</value>
+  </data>
+  <data name="OpenSkillFile" xml:space="preserve">
+    <value>Открыть файл скилла</value>
+  </data>
+  <data name="CommandSkillDisabled" xml:space="preserve">
+    <value>Скилл '{0}' отключён в настройках</value>
+  </data>
   <data name="RefreshTools" xml:space="preserve">
     <value>Обновить инструменты</value>
   </data>

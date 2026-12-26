@@ -136,6 +136,14 @@ public partial class AiChat : RadzenComponent
     {
         if (string.IsNullOrWhiteSpace(skillName)) return;
 
+        // Отключённый скилл — своё сообщение, а не «не найден»: пользователь видит его
+        // в настройках и должен понимать, что тот существует, но выключен.
+        if (!SkillService.IsSkillEnabled(skillName))
+        {
+            NotificationService.NotifyError(UiErrorLogger, string.Format(SharedResource.CommandSkillDisabled, skillName), source: "Skill");
+            return;
+        }
+
         VsToolResult result;
         try
         {

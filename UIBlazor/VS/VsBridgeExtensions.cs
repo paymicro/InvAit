@@ -11,21 +11,33 @@ public static class VsBridgeExtensions
     /// не в Console.Error) — падение моста не должно крешить UI и не должно поднимать
     /// плашку #blazor-error-ui из-за недоступного файла.
     /// </summary>
-    public static async Task<VsToolResult> OpenFileInIdeAsync(this IVsBridge bridge, string filePath)
+    public static Task<VsToolResult> OpenFileInIdeAsync(this IVsBridge bridge, string filePath)
+        => OpenAsync(bridge, BasicEnum.OpenFile, filePath);
+
+    /// <summary>
+    /// Открывает СУЩЕСТВУЮЩИЙ файл: в отличие от <see cref="OpenFileInIdeAsync"/> хост не вправе
+    /// создать файл, если его нет (VS Code-хост делает это в open_file). Нужно для пути, взятого
+    /// из кеша (метаданные скиллов живут 2 минуты): иначе удалённый пользователем файл
+    /// воскресал бы пустым.
+    /// </summary>
+    public static Task<VsToolResult> OpenExistingFileInIdeAsync(this IVsBridge bridge, string filePath)
+        => OpenAsync(bridge, BasicEnum.OpenExistingFile, filePath);
+
+    private static async Task<VsToolResult> OpenAsync(IVsBridge bridge, string action, string filePath)
     {
-        if (string.IsNullOrEmpty(filePath))
+        if (string.IsNullOrWhiteSpace(filePath))
         {
-            return VsToolResult.Failed(BasicEnum.OpenFile, "File path is empty");
+            return VsToolResult.Failed(action, "File path is empty");
         }
 
         try
         {
-            return await bridge.ExecuteToolAsync(BasicEnum.OpenFile, filePath);
+            return await bridge.ExecuteToolAsync(action, filePath);
         }
         catch (Exception ex)
         {
             await ConsoleUtils.WriteLineAsync($"Failed to open file '{filePath}': {ex.Message}", CancellationToken.None);
-            return VsToolResult.Failed(BasicEnum.OpenFile, ex.Message);
+            return VsToolResult.Failed(action, ex.Message);
         }
     }
 }

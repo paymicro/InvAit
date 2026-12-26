@@ -1,6 +1,6 @@
 namespace UIBlazor.Services;
 
-public class SkillService(IVsBridge vsBridge) : ISkillService
+public class SkillService(IVsBridge vsBridge, ISkillSettingsProvider skillSettings) : ISkillService
 {
     private List<SkillMetadata>? _skillsCache;
     private readonly Dictionary<string, SkillContent> _contentCache = new();
@@ -33,7 +33,8 @@ public class SkillService(IVsBridge vsBridge) : ISkillService
             _skillsCache = metadataJson?.Select(m => new SkillMetadata
             {
                 Name = m.GetValueOrDefault("name", ""),
-                Description = m.GetValueOrDefault("description", "")
+                Description = m.GetValueOrDefault("description", ""),
+                FilePath = m.GetValueOrDefault("filePath", "")
             }).ToList() ?? [];
 
             _lastCacheUpdate = DateTime.UtcNow;
@@ -51,6 +52,14 @@ public class SkillService(IVsBridge vsBridge) : ISkillService
     /// </summary>
     public async Task<SkillContent?> LoadSkillContentAsync(string skillName, CancellationToken cancellationToken)
     {
+        // Guard и здесь, а не только в LoadSkillContentMarkDownAsync: метод публичный,
+        // и без него следующий вызывающий получил бы дыру молча (да и кеш содержимого
+        // отключённого скилла остался бы отдаваем).
+        if (!IsSkillEnabled(skillName))
+        {
+            return null;
+        }
+
         // Проверяем кеш содержимого
         if (_contentCache.TryGetValue(skillName, out var cachedContent))
         {
@@ -90,12 +99,23 @@ public class SkillService(IVsBridge vsBridge) : ISkillService
     }
 
     /// <summary>
+    /// Включён ли скилл. Единственная точка решения «скилл отключён»: её спрашивают
+    /// и форматтер промпта, и загрузка контента, и слэш-меню — иначе отключённый скилл
+    /// оставался бы доступен в одном из трёх путей.
+    /// </summary>
+    public bool IsSkillEnabled(string skillName) => skillSettings.IsEnabled(skillName);
+
+    /// <summary>
     /// Форматирует список скиллов для добавления в системный промпт
     /// Только название и описание (триггеры для активации)
     /// </summary>
     public string FormatSkillsForSystemPrompt(List<SkillMetadata> skills)
     {
-        if (skills.Count == 0)
+        // Отключённые в настройках скиллы в промпт не попадают: иначе модель звала бы
+        // read_skill_content по скиллу, который потом откажет.
+        var enabled = skills.Where(s => IsSkillEnabled(s.Name)).ToList();
+
+        if (enabled.Count == 0)
         {
             return string.Empty;
         }
@@ -106,7 +126,7 @@ public class SkillService(IVsBridge vsBridge) : ISkillService
         sb.AppendLine($"You have access to the following skills. Skills are specialized instructions that you can activate by requesting them when relevant (tool `{BasicEnum.ReadSkillContent}`).");
         sb.AppendLine($"Some skills may include reference materials or scripts — load them on demand by passing the optional `fileName` parameter (relative path within the skill folder, e.g. 'references/api-spec.md').");
 
-        foreach (var skill in skills)
+        foreach (var skill in enabled)
         {
             sb.AppendLine($"- **{skill.Name}**: {skill.Description}");
         }
@@ -115,14 +135,23 @@ public class SkillService(IVsBridge vsBridge) : ISkillService
     }
 
     /// <summary>
+    /// Событие после перечитывания списка скиллов с диска.
+    /// Состав списка меняется без сохранения настроек, поэтому потребители (кэш промпта,
+    /// слэш-меню) должны узнать об этом отдельно.
+    /// </summary>
+    public event Action? OnSkillsChanged;
+
+    /// <summary>
     /// Принудительно обновить кеш скиллов
     /// При изменении файлов (через FileSystemWatcher)
     /// </summary>
-    public async Task RefreshCacheAsync(CancellationToken cancellationToken)
+    public async Task<List<SkillMetadata>> RefreshCacheAsync(CancellationToken cancellationToken)
     {
         _lastCacheUpdate = DateTime.MinValue; // Сбрасываем кеш
         _contentCache.Clear(); // Очищаем кеш содержимого
-        await GetSkillsMetadataAsync(cancellationToken); // Перезагружаем метаданные
+        var skills = await GetSkillsMetadataAsync(cancellationToken); // Перезагружаем метаданные
+        OnSkillsChanged?.Invoke();
+        return skills;
     }
 
     public async Task<VsToolResult> LoadSkillContentMarkDownAsync(string args, CancellationToken cancellationToken)
@@ -137,6 +166,20 @@ public class SkillService(IVsBridge vsBridge) : ISkillService
             {
                 Success = false,
                 ErrorMessage = "Skill name is missing"
+            };
+        }
+
+        // Отключённый скилл не отдаётся НИКАК — ни SKILL.md, ни файлом из его папки.
+        // Отказ здесь, а не только в промпте: модель может позвать тул и по инерции
+        // из истории, а слэш-команда — по имени, набранному вручную.
+        if (!IsSkillEnabled(skillName))
+        {
+            // Английский текст намеренно: это ответ МОДЕЛИ, а не пользователю — локализованная
+            // строка здесь зависела бы от языка UI.
+            return new VsToolResult
+            {
+                Success = false,
+                ErrorMessage = $"Skill '{skillName}' is disabled in settings"
             };
         }
 

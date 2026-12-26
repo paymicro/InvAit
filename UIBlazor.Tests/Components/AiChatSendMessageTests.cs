@@ -197,6 +197,29 @@ public class AiChatSendMessageTests : AiChatTestsBase
     }
 
     /// <summary>
+    /// A disabled skill is refused with its OWN message: the user sees the skill in the settings
+    /// tab, so "not found" would contradict what is on screen. Nothing is loaded and no message
+    /// is sent to the model.
+    /// </summary>
+    [Fact]
+    public async Task HandleCommandAsync_DisabledSkill_NotifiesDisabledAndSendsNothing()
+    {
+        // Arrange
+        MockSkillService.Setup(x => x.IsSkillEnabled("my-skill")).Returns(false);
+        var notificationService = Services.GetRequiredService<NotificationService>();
+        var cut = Render<AiChat>();
+
+        // Act
+        await cut.InvokeAsync(async () => await cut.Instance.HandleCommandAsync($"{AiChatInput.SkillCommandPrefix}my-skill"));
+
+        // Assert - the skill is never loaded and no turn is started
+        MockSkillService.Verify(x => x.LoadSkillContentMarkDownAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.Empty(Session.GetMessagesSnapshot());
+        var notification = Assert.Single(notificationService.Messages);
+        Assert.Equal(string.Format(SharedResource.CommandSkillDisabled, "my-skill"), notification.Summary);
+    }
+
+    /// <summary>
     /// Regression for the cached-cancelled-token bug: cancel during a run, then send a
     /// message. The old code used the run's _cts.Token for the UI scroll (ScrollToBottomAsync):
     /// after cancellation the token stayed cancelled (recreated only inside

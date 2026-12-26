@@ -401,6 +401,89 @@ describe('toolDispatcher', () => {
     });
 
     // -----------------------------------------------------------------------
+    // open_existing_file
+    // -----------------------------------------------------------------------
+
+    describe('open_existing_file', () => {
+        it('should open an existing file without creating anything', async () => {
+            fsStub.existsSync.returns(true);
+            vscodeMock.workspace.openTextDocument.resolves({});
+
+            const panel = createFakePanel();
+            await handleVsRequest(panel, createMessage('open_existing_file', 'corr-1', 'src/file.ts'));
+
+            const response = getLastResponse(panel);
+            expect(response.success).to.be.true;
+            expect(vscodeMock.workspace.openTextDocument.firstCall.args[0])
+                .to.equal(path.join(WORKSPACE, 'src/file.ts'));
+            expect(fsStub.mkdirSync.called).to.be.false;
+            expect(fsStub.writeFileSync.called).to.be.false;
+        });
+
+        it('should fail when the file is missing and not create it', async () => {
+            // A path taken from the 2-minute skill metadata cache: the file may be gone.
+            // open_file would resurrect it as an empty file — this action must not.
+            fsStub.existsSync.returns(false);
+
+            const panel = createFakePanel();
+            await handleVsRequest(panel, createMessage('open_existing_file', 'corr-2', 'gone/SKILL.md'));
+
+            const response = getLastResponse(panel);
+            expect(response.success).to.be.false;
+            expect(response.payload).to.include('File not found');
+            expect(fsStub.mkdirSync.called).to.be.false;
+            expect(fsStub.writeFileSync.called).to.be.false;
+            expect(vscodeMock.workspace.openTextDocument.called).to.be.false;
+        });
+
+        it('should refuse an empty path before touching the filesystem', async () => {
+            // existsSync TRUE on purpose: the workspace root DOES exist, and
+            // path.join(workspaceRoot, '') IS that root — without the guard the handler
+            // would happily open the folder as a document. Stubbing it false would make
+            // this test pass even with the guard deleted.
+            fsStub.existsSync.returns(true);
+
+            const panel = createFakePanel();
+            await handleVsRequest(panel, createMessage('open_existing_file', 'corr-3', '   '));
+
+            const response = getLastResponse(panel);
+            expect(response.success).to.be.false;
+            expect(response.payload).to.equal('File path is empty');
+            expect(vscodeMock.workspace.openTextDocument.called).to.be.false;
+        });
+
+        it('should pass an absolute path through untouched', async () => {
+            // A skill file outside the workspace (global ~/.agents/skills) arrives as an
+            // absolute path; joining it with the workspace root would invent a bogus path.
+            const absPath = path.sep === '\\' ? 'B:\\abs\\SKILL.md' : '/abs/SKILL.md';
+            fsStub.existsSync.returns(true);
+            vscodeMock.workspace.openTextDocument.resolves({});
+
+            const panel = createFakePanel();
+            await handleVsRequest(panel, createMessage('open_existing_file', 'corr-4', absPath));
+
+            const response = getLastResponse(panel);
+            expect(response.success).to.be.true;
+            expect(vscodeMock.workspace.openTextDocument.firstCall.args[0]).to.equal(absPath);
+        });
+
+        it('should fall back to the global ~/.agents/ copy when the workspace one is missing', async () => {
+            // Same fallback open_file has: a `.agents/` path may live in the user profile.
+            const globalPath = path.join('/home/user', '.agents/skills/SKILL.md');
+            fsStub.existsSync.returns(false);
+            fsStub.existsSync.withArgs(globalPath).returns(true);
+            vscodeMock.workspace.openTextDocument.resolves({});
+
+            const panel = createFakePanel();
+            await handleVsRequest(panel, createMessage('open_existing_file', 'corr-5', '.agents/skills/SKILL.md'));
+
+            const response = getLastResponse(panel);
+            expect(response.success).to.be.true;
+            expect(vscodeMock.workspace.openTextDocument.firstCall.args[0]).to.equal(globalPath);
+        });
+    });
+
+    // -----------------------------------------------------------------------
     // open_folder
     // -----------------------------------------------------------------------
 

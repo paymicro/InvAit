@@ -29,6 +29,26 @@ function resolveMcpTimeoutMs(raw: unknown): number {
     return resolveTimeoutMs(raw, DEFAULT_MCP_CALL_TIMEOUT_MS, MIN_MCP_TIMER_MS);
 }
 
+/**
+ * Resolves the path an open request points at: absolute paths pass through,
+ * relative ones join the workspace root, and a `.agents/` path falls back to the
+ * global `~/.agents/` copy when the workspace one is missing (mirrors the VS
+ * extension). Shared by `open_file` and `open_existing_file` so the two cannot
+ * disagree about WHICH file they mean.
+ */
+function resolveOpenFilePath(filePath: string, workspaceRoot: string): string {
+    let absPath = path.isAbsolute(filePath) ? filePath : path.join(workspaceRoot, filePath);
+
+    if (filePath.replace(/\\/g, '/').startsWith('.agents/')) {
+        const globalPath = path.join(os.homedir(), filePath.replace(/\\/g, '/'));
+        if (!fs.existsSync(absPath) && fs.existsSync(globalPath)) {
+            absPath = globalPath;
+        }
+    }
+
+    return absPath;
+}
+
 export interface VsRequestLike {
     action: string;
     correlationId: string;
@@ -86,18 +106,10 @@ export async function handleVsRequest(
         return;
     }
 
-    // open_file — requires VS Code API
+    // open_file — requires VS Code API. Creates the file (and its folder) when missing.
     if (message.action === 'open_file') {
         const filePath = message.payload || '';
-        let absPath = path.isAbsolute(filePath) ? filePath : path.join(workspaceRoot, filePath);
-
-        // Fallback to global ~/.agents/ for .agents/ paths (mirrors VS extension logic)
-        if (filePath.replace(/\\/g, '/').startsWith('.agents/')) {
-            const globalPath = path.join(os.homedir(), filePath.replace(/\\/g, '/'));
-            if (!fs.existsSync(absPath) && fs.existsSync(globalPath)) {
-                absPath = globalPath;
-            }
-        }
+        const absPath = resolveOpenFilePath(filePath, workspaceRoot);
 
         const dir = path.dirname(absPath);
         if (dir && !fs.existsSync(dir)) {
@@ -110,6 +122,37 @@ export async function handleVsRequest(
             vscode.window.showTextDocument(doc);
         });
         sendResponse(panel, message.correlationId, true, `Opened ${filePath}`);
+        return;
+    }
+
+    // open_existing_file — open_file WITHOUT the create-if-missing step. A path taken
+    // from a CACHE (skill metadata lives for 2 minutes) must not resurrect a file the
+    // user deleted; the create-on-open behaviour stays on open_file, which the
+    // "Open rules" button and freshly created files rely on.
+    if (message.action === 'open_existing_file') {
+        const filePath = message.payload || '';
+        // Same sentence as the VS host and the UI helper: a refusal the user can be
+        // shown must not contradict itself across hosts.
+        if (!filePath.trim()) {
+            sendResponse(panel, message.correlationId, false, 'File path is empty');
+            return;
+        }
+        const absPath = resolveOpenFilePath(filePath, workspaceRoot);
+        if (!fs.existsSync(absPath)) {
+            sendResponse(panel, message.correlationId, false, `File not found: ${filePath}`);
+            return;
+        }
+        // Answered AFTER the open resolves: the file can vanish between existsSync and
+        // here, and reporting `Opened` up front would leave the caller with a success
+        // for a document that never opened (plus an unhandled rejection).
+        try {
+            const doc = await vscode.workspace.openTextDocument(absPath);
+            await vscode.window.showTextDocument(doc);
+            sendResponse(panel, message.correlationId, true, `Opened ${filePath}`);
+        } catch (err) {
+            sendResponse(panel, message.correlationId, false,
+                `Failed to open ${filePath}: ${err instanceof Error ? err.message : String(err)}`);
+        }
         return;
     }
 

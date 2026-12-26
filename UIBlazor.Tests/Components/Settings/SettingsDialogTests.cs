@@ -80,6 +80,14 @@ public class SettingsDialogTests : BunitContext
             builder.CloseElement();
         });
 
+        ComponentFactories.AddStub<SkillsSettingsTab>(builder =>
+        {
+            builder.OpenElement(0, "div");
+            builder.AddAttribute(1, "class", "skills-settings-stub");
+            builder.AddContent(2, "Skills Stub");
+            builder.CloseElement();
+        });
+
         ComponentFactories.AddStub<ExtraHeaderPicker>(builder =>
         {
             builder.OpenElement(0, "div");
@@ -96,20 +104,21 @@ public class SettingsDialogTests : BunitContext
     }
 
     [Fact]
-    public void ShouldRenderFourTabs_WithIconHeaders()
+    public void ShouldRenderFiveTabs_WithIconHeaders()
     {
         // Arrange & Act
         var cut = Render<SettingsDialog>();
 
         // Assert
         var tabButtons = cut.FindAll(".rz-tabview-nav li button[role='tab']");
-        Assert.Equal(4, tabButtons.Count);
+        Assert.Equal(5, tabButtons.Count);
 
         var expectedIcons = new[]
         {
             "fa-sliders",
             "fa-screwdriver-wrench",
             "fa-plug",
+            "fa-wand-magic-sparkles",
             "fa-file-lines"
         };
 
@@ -142,12 +151,38 @@ public class SettingsDialogTests : BunitContext
         // Arrange & Act
         var cut = Render<SettingsDialog>();
 
-        // Assert - 4 tabs: General, Tools (includes Content Filter), MCP, Prompt+Misc
+        // Assert - 5 tabs: General, Tools (includes Content Filter), MCP, Skills, Prompt+Misc
         var tabButtons = cut.FindAll(".rz-tabview-nav li button[role='tab']");
         Assert.Equal(SharedResource.SettingsGeneral, tabButtons[0].GetAttribute("title"));
         Assert.Equal(SharedResource.SettingsTools, tabButtons[1].GetAttribute("title"));
         Assert.Equal("MCP", tabButtons[2].GetAttribute("title"));
-        Assert.Equal(SharedResource.SystemPromptSettings, tabButtons[3].GetAttribute("title"));
+        Assert.Equal(SharedResource.Skills, tabButtons[3].GetAttribute("title"));
+        Assert.Equal(SharedResource.SystemPromptSettings, tabButtons[4].GetAttribute("title"));
+    }
+
+    [Fact]
+    public void SkillsTab_IsFourth_BetweenMcpAndPrompt()
+    {
+        // Arrange & Act
+        var cut = Render<SettingsDialog>();
+
+        // Assert - the Skills tab sits between MCP and Prompt, not appended at the end
+        var tabButtons = cut.FindAll(".rz-tabview-nav li button[role='tab']");
+        Assert.Equal(SharedResource.Skills, tabButtons[3].GetAttribute("title"));
+        Assert.Equal(SharedResource.SystemPromptSettings, tabButtons[4].GetAttribute("title"));
+    }
+
+    [Fact]
+    public void SkillsTab_RendersSkillsSettingsTab()
+    {
+        // Arrange
+        var cut = Render<SettingsDialog>();
+
+        // Act
+        cut.FindAll(".rz-tabview-nav li button[role='tab']")[3].Click();
+
+        // Assert
+        Assert.NotNull(cut.Find(".skills-settings-stub"));
     }
 
     [Fact]
