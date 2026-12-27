@@ -30,7 +30,7 @@ public class McpSettingsProvider(
     }
 
     /// <summary>
-    /// Load servers from %APPDATA%\Agent\mcp.json via VsBridge
+    /// Load servers from ~/.agents/mcp.json via VsBridge
     /// </summary>
     public async Task LoadMcpFileAsync()
     {

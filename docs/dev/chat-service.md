@@ -58,7 +58,7 @@ and unit-tested (`MessageTimingsCalculatorTests`):
   (`CompletionsResult.PromptCache`), so the LAST usage report of the turn wins and a regenerated
   message cannot keep the previous attempt's number. Per MESSAGE, not per session: the session keeps
   its own accumulated total (`ConversationSession.PromptCache`, a `long` running sum — see
-  [llm-transport.md](llm-transport.md#what-the-provider-reports-about-consumption)).
+  [usage.md](llm-transport/usage.md#what-the-provider-reports-about-consumption)).
   `ChatMessageView` renders it as a badge only when it is **> 0**: a provider answering "0 cached
   tokens" says "the cache did not help", and a 0% badge on every message would read as "this
   provider does not report it at all". The badge is deliberately NOT under the first-token gate the
@@ -74,7 +74,7 @@ The caller decides *when* to ask; the service does not compress on its own.
 
 `CompressSessionAsync` has three overloads — current session, explicit session (branches), and a
 capture-taking variant. All collapse the history in place and re-arm `TotalTokens`. Details:
-[session-and-context.md](session-and-context.md#compression).
+[compression.md](session-and-context/compression.md#compression).
 
 ### `CompressionStarted` / `CompressionCompleted`
 

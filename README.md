@@ -45,7 +45,7 @@
 |----------|-------|-------|
 | [unsloth](https://unsloth.ai) | install / download model / create api token | http://localhost:8888 |
 | [LM Studio](https://lmstudio.ai) | install / download model / start local server | http://localhost:1234 |
-| [Olama](https://ollama.com) | install / download model | http://localhost:11434 |
+| [Ollama](https://ollama.com) | install / download model | http://localhost:11434 |
 
 #### Remote / Self-Hosted
 - **Endpoint:** URL of your OpenAI-compatible provider.
@@ -54,8 +54,8 @@
 | Server | Run description | Endpoint |
 |----------|-------|-------|
 | [OmniRoute](https://github.com/diegosouzapw/OmniRoute) | in terminal install<br>`npm install -g omniroute`<br/>run<br/>`omniroute` | http://localhost:20128 |
-| [OpenRouter](https://openrouter.ai) | sing in / pay / use | https://openrouter.ai/api |
-| [Siliconflow](https://www.siliconflow.com) | sing in / pay / use | https://api.siliconflow.com |
+| [OpenRouter](https://openrouter.ai) | sign in / pay / use | https://openrouter.ai/api |
+| [Siliconflow](https://www.siliconflow.com) | sign in / pay / use | https://api.siliconflow.com |
 
 > [!IMPORTANT]
 > `/v1` at the end of the endpoint does **not need** to be specified. It will be automatically deleted and **that's normal**.
@@ -92,11 +92,11 @@
 |------|-------------|
 | **Extension VS** | VS SDK (.NET Framework 4.8) handles system operations. |
 | **Extension VSCode** | VS Code SDK (TypeScript) handles system operations. |
-| **UI** | Blazor WebAssembly (.NET 10) hosted in WebView2. |
+| **UI** | Blazor WebAssembly (.NET 11) hosted in WebView2. |
 | **Bridge** | JSON-RPC communication between UI and VS Host. |
 
 ## 📦 Requirements
 ### **Visual Studio:** 2022 (17.14+) or 2026 (18.0+)
-- **Runtimes:** .NET Framework 4.8, .NET 10 SDK
+- **Runtimes:** .NET Framework 4.8 and .NET 10 (the `McpHost` process is framework-dependent). Building from source also needs the .NET 11 SDK for `UIBlazor`.
 
 ## 📄 License MIT

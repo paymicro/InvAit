@@ -185,8 +185,9 @@ failure is kept: collapsing both into `null` would have deleted a live session f
 
 ## Retention
 
-"Keep the last 5 sessions" stays in `ChatService` (`_maxSessions`, `CleanupOldSessionsAsync`); the
-store knows nothing about it. Deleting a session removes its file.
+Retention stays in `ChatService` (`_maxSessions = 15`, `CleanupOldSessionsAsync`); the store knows
+nothing about it. Deleting a session removes its file. The picker asks for the same 15
+(`GetRecentSessionsAsync(15)`), so the list and the retention rule cannot disagree about the number.
 
 ### What counts as a session worth keeping
 

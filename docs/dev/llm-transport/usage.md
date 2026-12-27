@@ -1,0 +1,27 @@
+# What the provider reports about consumption
+
+The header strip (`UsageIndicators`) shows the context position, the provider's quota, the prompt-cache hit ACCUMULATED over the session and the tool-call count. The same component renders the sub-agent header (`SubAgent` parameter) from the session mirroring the branch's history — a branch streams into its OWN. Only the cache hit has a typed slot in Microsoft.Extensions.AI (`UsageDetails.CachedInputTokenCount`); the quota rides the `AdditionalProperties` bag of `ChatResponse` / `ChatResponseUpdate` under ONE key, `ProviderUsageLimits.AdditionalPropertiesKey` — written by the transport, read by `AfDeltaMapper`.
+
+| Number | Where it comes from | Lifetime |
+|--------|---------------------|----------|
+| `cached_tokens` | `prompt_tokens_details.cached_tokens` (Chat Completions) / `input_tokens_details.cached_tokens` (Responses) → the standard `UsageDetails.CachedInputTokenCount` slot | **accumulated over the session** — a response without it adds nothing |
+| `limits[]` | the final Chat Completions chunk (relay extension; OpenAI itself does not send it) | **per response** — a turn that reports none REMOVES the value |
+| `x-ratelimit-limit` / `x-ratelimit-remaining` | response headers, read once right after `SendAsync` | **per response**, same as `limits[]` |
+| tool calls | `ConversationSession.CountToolCalls()` — the history, not the provider | recomputed from the session |
+| `message.Timings.CachePercent` | the same `cached_tokens`, but as a share of THIS message's prompt | **per message**, persisted with the timings; rendered only when > 0, and NOT under the first-token gate |
+
+Five rules are load-bearing:
+
+- **The chunk wins over the headers.** Both describe one quota, so the UI shows the headers ONLY when no chunk-level limit arrived (`UsageIndicatorBuilder.BuildLimits`) — two gauges for one number disagree the moment one lags. The headers attach to the FIRST emitted update: a quota belongs to the account.
+- **The cache hit ACCUMULATES, the quota does not.** `PromptCacheHit` is a saturating `long` total of `cached_tokens` over the prompts measured: `AfUsageHelpers.CaptureUsage` STAGES the response's report on `CompletionsResult.PromptCache`; `AfDeltaMapper.FinalizePromptCache` adds it to `session.PromptCache` at the END. Usage reported WITHOUT `cached_tokens` contributes NOTHING — neither numerator nor denominator — so a provider that stopped reporting cannot dilute it. The quota is the opposite: `AfDeltaMapper.FinalizeLimits` publishes `session.UsageLimits` at the END of the turn — the response's quota, or `null` when it reported none — since a reset at the START would blank the indicator mid-generation. The accumulator never resets. The quota merges last-non-empty-wins (`ProviderUsageLimits.Merge`) within a response and commits ONCE at the end — per-chunk writing would leave a PARTIAL value if the stream dies before the final `limits[]` chunk. A turn that never finishes (cancelled, failed) commits nothing.
+- **Compression does not touch either field.** The summarizer streams into the SAME session (nowhere else to put `TotalTokens`), so `CompressSessionCoreAsync` saves and restores `UsageLimits`/`PromptCache` around it — without it every compression wiped the quota indicators — and ROLLS BACK the accumulator's increment: the summarizer's prompt is a service request, not the user's.
+- **Neither SESSION field is persisted.** Both are `[JsonIgnore]` on `ConversationSession`: a restored limit would describe one that expired days ago — a lie in the one place the user decides whether to keep going — and a cache total would claim savings never made.
+- **The non-streaming path carries the same bag.** `AfCompletionsAdapter.YieldComplete` copies `ChatResponse.AdditionalProperties` onto the first update it emits; without it the non-streaming path reports no limits while the streaming one does.
+
+Colour comes from ONE function, `UsageIndicatorBuilder.StyleFor`: above **60 %** of a limit the gauge turns `Warning`, above **85 %** `Danger`. The strict thresholds (`>`) stop a boundary value flickering on one token. A counter with no denominator (tool calls) draws no gauge — an empty circle would claim a limit that does not exist. The prompt-cache gauge is NOT coloured: a high cache share is good news, and those thresholds answer "how close to the limit".
+
+A provider quota is named by its own `type` (`completionToken`, `promptToken`, `request`); an unknown type is shown VERBATIM — a translation would hide which quota is nearly exhausted. The Responses transport does not fill the quota bag yet; the channel is shared, so one call site.
+
+The **`x-ratelimit-*` channel works in both hosts**: the VS Code webview proxy forwards the response headers with the status (`networkProxy.ts` → `flattenHeaders` → `app.js` → `VscodeResponseBridge.ReceiveHeaders`), so `ReadRateLimitHeaders` sees the same pair as in VS. Before that forwarding the channel was silently dead in VS Code — `limits[]` still worked, so the loss stayed invisible until a relay sent only headers.
+
+The tool-call counter does NOT come from the provider: `ConversationSession.CountToolCalls()` walks the history and counts every call the model REQUESTED, rejected or denied included — what the transcript shows, countable by eye. Deliberately NOT the sub-agent rule (`SubAgentMessage.ToolCallsUsed` counts only calls that ran): that one is a budget, and a budget must not charge for work that never happened.

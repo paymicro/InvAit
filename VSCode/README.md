@@ -26,7 +26,7 @@ Local AI coding agent with tool-calling support, running entirely inside VS Code
 |----------|-------|-------|
 | [unsloth](https://unsloth.ai) | install / download model / create api token | http://localhost:8888 |
 | [LM Studio](https://lmstudio.ai) | install / download model / start local server | http://localhost:1234 |
-| [Olama](https://ollama.com) | install / download model | http://localhost:11434 |
+| [Ollama](https://ollama.com) | install / download model | http://localhost:11434 |
 
 #### Remote / Self-Hosted
 - **Endpoint:** URL of your OpenAI-compatible provider.
@@ -35,12 +35,10 @@ Local AI coding agent with tool-calling support, running entirely inside VS Code
 | Server | Run description | Endpoint |
 |----------|-------|-------|
 | [OmniRoute](https://github.com/diegosouzapw/OmniRoute) | in terminal install<br>`npm install -g omniroute`<br/>run<br/>`omniroute` | http://localhost:20128 |
-| [OpenRouter](https://openrouter.ai) | sing in / pay / use | https://openrouter.ai/api |
-| [Siliconflow](https://www.siliconflow.com) | sing in / pay / use | https://api.siliconflow.com |
+| [OpenRouter](https://openrouter.ai) | sign in / pay / use | https://openrouter.ai/api |
+| [Siliconflow](https://www.siliconflow.com) | sign in / pay / use | https://api.siliconflow.com |
 
 > `/v1` at the end of the endpoint does **not need** to be specified. It will be automatically deleted and **that's normal**.
-
-## Screenshots
 
 ## Screenshots
 
@@ -61,7 +59,7 @@ MIT
 
 ## Requirements
 
-- VS Code 1.138.0 or later
+- VS Code 1.101.0 or later
 - An OpenAI-compatible ChatCompletions endpoint  (configured in the chat settings)
 
 ## Usage
