@@ -274,6 +274,171 @@ public class AiChatSendMessageTests : AiChatTestsBase
         Assert.True(saveCount > 0);
     }
 
+    /// <summary>
+    /// Regression: the dispatcher started with <c>if (IsLoading) return;</c>, so EVERY slash command
+    /// typed while a run streamed was swallowed without a trace (the input had already cleared the
+    /// text). /compress now queues itself and drains when the run reaches its terminal state.
+    /// </summary>
+    [Fact]
+    public async Task HandleCommandAsync_CompressWhileStreaming_QueuedUntilRunEnds()
+    {
+        var release = new TaskCompletionSource();
+        SetupTurnScripts((_, ct) => StreamUntilReleasedLocal(release, new CompletionsResult(), ct));
+        var compressions = 0;
+        MockChatService.Setup(x => x.CompressSessionAsync(It.IsAny<ConversationSession>(),
+                It.IsAny<CompletionsResult>(), It.IsAny<CancellationToken>()))
+            .Callback(() => Interlocked.Increment(ref compressions))
+            .Returns(AsyncEnumerable.Empty<ChatDelta>);
+        MockChatService.Setup(x => x.SaveSessionAsync()).Returns(Task.CompletedTask);
+        SetupProcessStreamConsume();
+        var notifications = Services.GetRequiredService<NotificationService>();
+
+        var cut = Render<AiChat>();
+        var run = cut.InvokeAsync(async () => await cut.Instance.SendMessageAsync("start"));
+        await WaitUntilAsync(() => Session.GetMessagesSnapshot()[^1].Content == "streaming...");
+
+        // Act: the command arrives mid-stream.
+        await cut.InvokeAsync(async () => await cut.Instance.HandleCommandAsync($"/{BuiltInCommand.Compress}"));
+
+        // Assert: nothing ran yet, and the user was told why.
+        Assert.Equal(0, compressions);
+        Assert.Contains(notifications.Messages, m => m.Summary == SharedResource.CommandCompressQueued);
+
+        release.TrySetResult();
+        await run;
+
+        // Once the run ended, exactly one compression ran - the queued request, not a residual flag.
+        Assert.Equal(1, compressions);
+    }
+
+    /// <summary>
+    /// A run that ends in a terminal ERROR must still honour the queued /compress: the request was
+    /// made while the run streamed, and the failure of that run is no reason to drop it — and the
+    /// flag must be cleared, not left armed to fire during some later run.
+    /// </summary>
+    [Fact]
+    public async Task HandleCommandAsync_CompressQueuedDuringFailingRun_StillRuns()
+    {
+        var release = new TaskCompletionSource();
+        CommonOptions.MaxRetries = 1;
+        SetupTurnScripts((_, ct) => FailAfterReleaseAsync(release, ct));
+        var compressions = 0;
+        MockChatService.Setup(x => x.CompressSessionAsync(It.IsAny<ConversationSession>(),
+                It.IsAny<CompletionsResult>(), It.IsAny<CancellationToken>()))
+            .Callback(() => Interlocked.Increment(ref compressions))
+            .Returns(AsyncEnumerable.Empty<ChatDelta>);
+        MockChatService.Setup(x => x.SaveSessionAsync()).Returns(Task.CompletedTask);
+        SetupProcessStreamConsume();
+
+        var cut = Render<AiChat>();
+        var run = cut.InvokeAsync(async () => await cut.Instance.SendMessageAsync("start"));
+        await WaitUntilAsync(() => Session.GetMessagesSnapshot()[^1].Content == "streaming...");
+
+        await cut.InvokeAsync(async () => await cut.Instance.HandleCommandAsync($"/{BuiltInCommand.Compress}"));
+        Assert.Equal(0, compressions);
+
+        // The run now dies: the queued request must still be served, exactly once.
+        release.TrySetResult();
+        await run;
+        Assert.Equal(1, compressions);
+    }
+
+    private static async IAsyncEnumerable<ChatDelta> FailAfterReleaseAsync(
+        TaskCompletionSource release, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        yield return new ChatDelta { Content = "streaming..." };
+        await release.Task.WaitAsync(ct);
+        throw new LlmApiException("transport died");
+    }
+
+    /// <summary>
+    /// A skill command is a message, so during a run it rides the interject window: the skill text
+    /// is appended to the session and picked up at the turn boundary - no new run is started, and
+    /// the command is no longer swallowed by the dispatcher.
+    /// </summary>
+    [Fact]
+    public async Task HandleCommandAsync_SkillWhileStreaming_InterjectsWithoutNewRun()
+    {
+        var release = new TaskCompletionSource();
+        CommonOptions.MaxRetries = 1;
+        SetupTurnScripts((_, ct) => StreamUntilReleasedLocal(release, new CompletionsResult(), ct));
+        MockSkillService.Setup(x => x.LoadSkillContentMarkDownAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new VsToolResult { Result = "do the thing" });
+        MockChatService.Setup(x => x.SaveSessionAsync()).Returns(Task.CompletedTask);
+        SetupProcessStreamConsume();
+
+        var cut = Render<AiChat>();
+        var run = cut.InvokeAsync(async () => await cut.Instance.SendMessageAsync("start"));
+        await WaitUntilAsync(() => Session.GetMessagesSnapshot()[^1].Content == "streaming...");
+
+        // Act
+        await cut.InvokeAsync(async () => await cut.Instance.HandleCommandAsync(
+            $"{AiChatInput.SkillCommandPrefix}my-skill"));
+
+        var snapshot = Session.GetMessagesSnapshot();
+        var interject = snapshot[^1];
+        Assert.Equal(ChatMessageRole.User, interject.Role);
+        Assert.Contains("do the thing", interject.Content);
+
+        // The interject rides the open run: the skill text was appended to the session while the
+        // first turn was still streaming, and the second turn of the SAME run answers it - no
+        // second run was started.
+        MockChatService.Verify(x => x.GetTurnCompletionsAsync(It.IsAny<ConversationSession>(),
+            It.IsAny<VisualChatMessage?>(), It.IsAny<IReadOnlyList<Tool>?>(), It.IsAny<CompletionsResult>(),
+            It.IsAny<CancellationToken>()), Times.Once);
+
+        release.TrySetResult();
+        await run;
+
+        Assert.Equal(2, Session.GetMessagesSnapshot().Count(m => m.Role == ChatMessageRole.User));
+    }
+
+    /// <summary>
+    /// A /compress while a compression is already in flight is refused with a notification: two
+    /// passes would rewrite the history from two snapshots. The command must neither start a
+    /// second compression nor leave a queued flag behind for the next run to trip over.
+    /// </summary>
+    [Fact]
+    public async Task HandleCommandAsync_CompressWhileCompressing_NotifiesAndStartsNoSecondCompression()
+    {
+        var release = new TaskCompletionSource();
+        MockChatService.Setup(x => x.CompressSessionAsync(It.IsAny<ConversationSession>(),
+                It.IsAny<CompletionsResult>(), It.IsAny<CancellationToken>()))
+            .Returns(AsyncEnumerable.Empty<ChatDelta>);
+        MockChatService.Setup(x => x.SaveSessionAsync()).Returns(Task.CompletedTask);
+        MockChatService.Setup(x => x.ProcessStreamAsync(
+                It.IsAny<VisualChatMessage>(),
+                It.IsAny<IAsyncEnumerable<ChatDelta>>(),
+                It.IsAny<Action<List<ToolCall>>>(),
+                It.IsAny<Action?>(),
+                It.IsAny<CompletionsResult>(),
+                It.IsAny<CancellationToken>()))
+            .Returns(release.Task);
+        var notifications = Services.GetRequiredService<NotificationService>();
+
+        var cut = Render<AiChat>();
+        var compressRun = cut.InvokeAsync(async () => await cut.Instance.HandleCommandAsync(BuiltInCommand.Compress));
+        await WaitUntilAsync(() => Session.GetMessageCount() >= 1);
+
+        // Act
+        await cut.InvokeAsync(async () => await cut.Instance.HandleCommandAsync($"/{BuiltInCommand.Compress}"));
+
+        Assert.Contains(notifications.Messages, m => m.Summary == SharedResource.CommandCompressAlreadyRunning);
+        MockChatService.Verify(x => x.CompressSessionAsync(It.IsAny<ConversationSession>(),
+            It.IsAny<CompletionsResult>(), It.IsAny<CancellationToken>()), Times.Once);
+
+        release.TrySetResult();
+        await compressRun;
+
+        // No flag was left behind: the refusal neither ran nor queued a second compression, so a
+        // following run drains nothing.
+        Assert.DoesNotContain(notifications.Messages, m => m.Summary == SharedResource.CommandCompressQueued);
+        SetupTurnScripts();
+        await cut.InvokeAsync(async () => await cut.Instance.SendMessageAsync("next"));
+        MockChatService.Verify(x => x.CompressSessionAsync(It.IsAny<ConversationSession>(),
+            It.IsAny<CompletionsResult>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     [Fact]
     public async Task ShouldNotSendMessage_WhenContentIsEmpty()
     {

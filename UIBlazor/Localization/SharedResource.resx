@@ -471,6 +471,15 @@
   <data name="CommandCompress" xml:space="preserve">
     <value>Summarize session to reduce context size</value>
   </data>
+  <data name="CommandCompressQueued" xml:space="preserve">
+    <value>Compression queued</value>
+  </data>
+  <data name="CommandCompressQueuedDetail" xml:space="preserve">
+    <value>The run in progress is not interrupted: the session is compressed right after it finishes.</value>
+  </data>
+  <data name="CommandCompressAlreadyRunning" xml:space="preserve">
+    <value>Compression is already running</value>
+  </data>
   <data name="CommandSkillNotFound" xml:space="preserve">
     <value>Skill '{0}' not found</value>
   </data>

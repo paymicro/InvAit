@@ -471,6 +471,15 @@
   <data name="CommandCompress" xml:space="preserve">
     <value>Суммировать сессию для уменьшения объема контекста</value>
   </data>
+  <data name="CommandCompressQueued" xml:space="preserve">
+    <value>Сжатие в очереди</value>
+  </data>
+  <data name="CommandCompressQueuedDetail" xml:space="preserve">
+    <value>Текущий прогон не прерывается: сессия сожмётся сразу после его завершения.</value>
+  </data>
+  <data name="CommandCompressAlreadyRunning" xml:space="preserve">
+    <value>Сжатие уже выполняется</value>
+  </data>
   <data name="CommandSkillNotFound" xml:space="preserve">
     <value>Скилл '{0}' не найден</value>
   </data>

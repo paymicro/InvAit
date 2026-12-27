@@ -34,6 +34,13 @@ public partial class AiChat : RadzenComponent
     /// </summary>
     private bool _isCompressing;
 
+    /// <summary>
+    /// A manual /compress typed while a run was streaming. Draining it at the end of the run
+    /// (instead of cancelling the run or dropping the command) is why the command survives a
+    /// stream at all - the old dispatcher returned on IsLoading and swallowed it silently.
+    /// </summary>
+    private bool _compressQueued;
+
     [Inject] private NotificationService NotificationService { get; set; } = null!;
     [Inject] private DialogService DialogService { get; set; } = null!;
     [Inject] private IChatService ChatService { get; set; } = null!;
@@ -57,6 +64,9 @@ public partial class AiChat : RadzenComponent
             return;
 
         await ChatService.NewSessionAsync();
+        // Очередь /compress привязана к тому прогону, в котором её набрали: в новой сессии
+        // сжатие сработало бы над чужим разговором.
+        _compressQueued = false;
         await InvokeAsync(StateHasChanged);
     }
 
@@ -94,14 +104,15 @@ public partial class AiChat : RadzenComponent
 
     public async Task HandleCommandAsync(string command)
     {
-        if (IsLoading) return;
-
         // The suggestion menu hands over the bare name ("compress"), while a hand-typed
         // "/compress" keeps its slash. Normalising here means the command is recognised either
         // way, and the dispatcher below compares against BuiltInCommand constants only.
         command = command.Trim().TrimStart('/');
 
-        // Вызов скилла: "skill:{name}"
+        // Вызов скилла: "skill:{name}". Команда идёт и во время прогона: сам вызов кончается
+        // SendMessageAsync, который маршрутизирует сообщение (interject в открытое окно
+        // агентного цикла или новый прогон, когда окно закрыто). Ранний IsLoading-возврат
+        // молча съедал набранную команду.
         if (command.StartsWith(AiChatInput.SkillCommandPrefix, StringComparison.Ordinal))
         {
             await InvokeSkillAsync(command[AiChatInput.SkillCommandPrefix.Length..]);
@@ -111,20 +122,55 @@ public partial class AiChat : RadzenComponent
         switch (command)
         {
             case BuiltInCommand.Compress:
-                await CancelResponseAsync();
-                _cts = new CancellationTokenSource();
-                IsLoading = true;
-                await InvokeAsync(StateHasChanged);
-                try
-                {
-                    await CompressAsync(ChatService.Session, 0, _cts.Token);
-                }
-                finally
-                {
-                    IsLoading = false;
-                    await InvokeAsync(StateHasChanged);
-                }
+                await CompressCommandAsync();
                 break;
+        }
+    }
+
+    /// <summary>
+    /// Ручное сжатие: /compress, кнопка на плашке, хинт в поле ввода. Во время прогона не
+    /// отменяет его и не теряется, а встаёт в очередь — дренаж в <see cref="GetAiResponseAsync"/>.
+    /// </summary>
+    private async Task CompressCommandAsync()
+    {
+        // Сжатие уже идёт (ручное или невидимый mid-run gate): второе переписало бы историю
+        // из двух снапшотов. Бейдж в шапке есть, но без уведомления команда снова выглядит
+        // как молчание.
+        if (_isCompressing)
+        {
+            NotificationService.Notify(NotificationSeverity.Info,
+                SharedResource.CommandCompressAlreadyRunning, duration: 4_000);
+            return;
+        }
+
+        if (IsLoading)
+        {
+            // Прогон в полёте: сжатие сейчас отменило бы ответ, который пользователь смотрит,
+            // и гонялось бы с историей. Ставим в очередь и отвечаем на нажатие каждый раз:
+            // прогон из нескольких туров, и молчание на втором нажатии — та же потерянная
+            // команда, только тише.
+            _compressQueued = true;
+            NotificationService.Notify(NotificationSeverity.Info,
+                SharedResource.CommandCompressQueued, SharedResource.CommandCompressQueuedDetail, 6_000);
+            return;
+        }
+
+        // Запущенное вручную сжатие закрывает отложенный запрос: очередь — напоминание,
+        // а не долг.
+        _compressQueued = false;
+
+        await CancelResponseAsync();
+        _cts = new CancellationTokenSource();
+        IsLoading = true;
+        await InvokeAsync(StateHasChanged);
+        try
+        {
+            await CompressAsync(ChatService.Session, 0, _cts.Token);
+        }
+        finally
+        {
+            IsLoading = false;
+            await InvokeAsync(StateHasChanged);
         }
     }
 
@@ -338,7 +384,23 @@ public partial class AiChat : RadzenComponent
         // its own token and created a new one - inside a turn loop that breaks approval and
         // compression cancellation (the re-entry cancelled the approval gate of the next turn).
         _cts = new CancellationTokenSource();
-        await GetAiResponseInternalAsync(_cts.Token);
+        try
+        {
+            await GetAiResponseInternalAsync(_cts.Token);
+        }
+        finally
+        {
+            // Отложенный /compress срабатывает здесь, а не в finally самого прогона: к этому
+            // моменту терминальное состояние уже наступило (IsLoading == false, история
+            // финальна), так что сжатие видит законченную сессию, а не гоняется с прогоном,
+            // в который его набрали. Сам дренаж — в finally, чтобы упавший прогон не оставил
+            // флаг взведённым до следующего прогона (тогда команда ни выполняется, ни забыта).
+            if (_compressQueued)
+            {
+                _compressQueued = false;
+                await CompressCommandAsync();
+            }
+        }
     }
 
     /// <summary>

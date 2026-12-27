@@ -13,6 +13,30 @@ hint owns no compression logic and the plaque's "compress" button calls the same
 normalises the incoming string (`Trim().TrimStart('/')`), so the bare name from the suggestion menu and
 a hand-typed `/compress` reach the same `case`.
 
+## A command typed during a run
+
+`HandleCommandAsync` used to start with `if (IsLoading) return;` — EVERY slash command typed while a
+run streamed was swallowed, and `AiChatInput.SendCommandAsync` had already cleared the text and the
+suggestion menu, so the only feedback was silence.
+
+| Command | During a run | Why |
+|---------|--------------|-----|
+| `skill:{name}` | interject | a skill command IS a message (`InvokeSkillAsync` ends in `SendMessageAsync`); the open interject window appends it and the turn loop picks it up at the turn boundary |
+| `/compress` | queued | compressing mid-run would cancel the answer the user is watching and rewrite the history from a snapshot the run still appends to — so `_compressQueued` is set and drained in `GetAiResponseAsync` right AFTER the run reached its terminal state |
+| `/compress` while compressing | no-op + notification | `_isCompressing` already owns the history; a second pass would rewrite it from a second snapshot. The refusal neither runs nor queues |
+
+- **The drain sits in `GetAiResponseAsync`, in a `finally` around the run call — never in the
+run's own `finally`.** That one owns the terminal state of the RUN; the queued command is what the
+user asked NEXT, and by the time the drain runs `IsLoading` is false and the history is final, so
+the compression sees a finished session. A `finally` rather than a plain post-`await` line because
+a run that throws must neither lose the request nor leave `_compressQueued` armed for the next run.
+- **Every press is answered** (`CommandCompressQueued` notification, flag set again) — a run has
+many turns, and silence on the second press would be the same lost command, only quieter.
+- **A compression that starts immediately clears the flag**: the queue is a reminder of a request
+not yet served, not a debt to be paid twice.
+- **A new session clears the flag too**: the queue belongs to the run it was typed in, and firing
+it in a different conversation would compress someone else's history.
+
 ## One visual language for "this is not a turn"
 
 The plaque, the retry note and the plan action row are the three transcript controls that are *not*

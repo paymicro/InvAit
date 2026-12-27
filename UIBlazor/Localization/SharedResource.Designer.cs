@@ -403,6 +403,33 @@ namespace UIBlazor.Localization {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Compression is already running.
+        /// </summary>
+        public static string CommandCompressAlreadyRunning {
+            get {
+                return ResourceManager.GetString("CommandCompressAlreadyRunning", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Compression queued.
+        /// </summary>
+        public static string CommandCompressQueued {
+            get {
+                return ResourceManager.GetString("CommandCompressQueued", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to The run in progress is not interrupted: the session is compressed right after it finishes.
+        /// </summary>
+        public static string CommandCompressQueuedDetail {
+            get {
+                return ResourceManager.GetString("CommandCompressQueuedDetail", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to Skill &apos;{0}&apos; is disabled in settings.
         /// </summary>
         public static string CommandSkillDisabled {
