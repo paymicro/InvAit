@@ -37,7 +37,7 @@ public class EditFileStreamingTests : BunitContext
         Services.AddSingleton(_mockCommonSettingsProvider.Object);
         Services.AddSingleton(_mockProfileManager.Object);
         Services.AddSingleton(_mockVsBridge.Object);
-        Services.AddSingleton(new UiErrorLogger(new Mock<IJSRuntime>().Object));
+        Services.AddSingleton(new UiErrorLogger(new SilentJsRuntime()));
         Services.AddRadzenComponents();
         Services.AddSingleton<Radzen.NotificationService>();
         JSInterop.SetupVoid("Radzen.preventArrows", _ => true);

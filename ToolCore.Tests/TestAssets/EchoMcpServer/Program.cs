@@ -2,6 +2,10 @@ using App;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
+// One deterministic stderr line: it is what McpClientRegistry's logError channel receives, so an
+// integration test can pin that channel without depending on a server crash.
+Console.Error.WriteLine("echo server starting");
+
 var options = new McpServerOptions
 {
     ServerInfo = new Implementation { Name = "echo", Version = "1.0" },

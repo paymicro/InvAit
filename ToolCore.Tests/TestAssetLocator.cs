@@ -9,7 +9,7 @@ internal static class TestAssetLocator
 {
     public static string GetAssetExePath(string assetProjectDirName, string exeName)
     {
-        var path = GetProjectOutputPath(Path.Combine("TestAssets", assetProjectDirName, "bin", GetConfiguration(), "net10.0", exeName));
+        var path = FindAssetOutput(assetProjectDirName, exeName);
 
         // На Unix apphost собирается без расширения .exe. Проверяем его ПЕРВЫМ и независимо от
         // наличия .exe: в общей папке (WSL /mnt, примонтированный кэш, смешанная сборка под
@@ -29,6 +29,33 @@ internal static class TestAssetLocator
 
     public static string GetHostDllPath()
         => GetProjectOutputPath(Path.Combine("..", "McpHost", "bin", GetConfiguration(), "net10.0", "InvAit.McpHost.dll"));
+
+    /// <summary>
+    /// Finds the asset executable under <c>bin/{configuration}/{tfm}/</c> WITHOUT hardcoding the
+    /// target framework. That hardcoding went stale once the asset projects moved from net10.0 to
+    /// net11.0: the old binary stayed in the net10.0 folder, the locator kept pointing at it, and
+    /// the integration suite tested a stale server without noticing. The TFM folder is discovered
+    /// instead, newest first.
+    /// </summary>
+    private static string FindAssetOutput(string assetProjectDirName, string exeName)
+    {
+        var binDir = Path.Combine(FindTestsRoot().FullName, "TestAssets", assetProjectDirName, "bin", GetConfiguration());
+
+        if (Directory.Exists(binDir))
+        {
+            var candidates = Directory.GetDirectories(binDir)
+                .OrderByDescending(Directory.GetLastWriteTimeUtc)
+                .Select(dir => Path.Combine(dir, exeName))
+                .Where(File.Exists)
+                .ToList();
+
+            if (candidates.Count > 0)
+                return candidates[0];
+        }
+
+        throw new FileNotFoundException(
+            $"Test asset '{exeName}' was not built under '{binDir}'. Build the asset project first.");
+    }
 
     private static string GetProjectOutputPath(string relativePath)
     {

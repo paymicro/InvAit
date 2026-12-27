@@ -41,9 +41,20 @@ public sealed class McpClientRegistry : IAsyncDisposable
     private readonly ConcurrentDictionary<string, ManagedServer> _servers = new();
     private readonly SemaphoreSlim _startLock = new(1, 1);
     private readonly System.Threading.Timer _reaperTimer;
+    private readonly Action<string> _log;
+    private readonly Action<string> _logServerError;
 
-    public McpClientRegistry()
+    /// <summary>
+    /// The two output channels the host process owns: <paramref name="log"/> receives a ready
+    /// <c>[registry] …</c> lifecycle line, <paramref name="logError"/> a <c>[mcp:{serverId}] …</c>
+    /// line of a server's stderr. Both default to <c>Console</c>, which is what a spawned host
+    /// wants (the supervisor drains its stdout and stderr into the supervisor log). Tests pass
+    /// no-ops so an integration run that spawns a dozen servers stays silent.
+    /// </summary>
+    public McpClientRegistry(Action<string>? log = null, Action<string>? logError = null)
     {
+        _log = log ?? (message => Console.Out.WriteLine(message));
+        _logServerError = logError ?? (line => Console.Error.WriteLine(line));
         _reaperTimer = new Timer(_ => { _ = ReapIdleServersAsync(); }, null,
             TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
     }
@@ -281,7 +292,7 @@ public sealed class McpClientRegistry : IAsyncDisposable
         }
     }
 
-    private static IClientTransport CreateStdioTransport(McpServerLaunchInfo parameters)
+    private IClientTransport CreateStdioTransport(McpServerLaunchInfo parameters)
     {
         var command = ResolveCommand(parameters.Command!);
         if (string.IsNullOrEmpty(command))
@@ -303,10 +314,10 @@ public sealed class McpClientRegistry : IAsyncDisposable
             EnvironmentVariables = env,
             InheritEnvironmentVariables = false,
             ShutdownTimeout = TimeSpan.FromSeconds(5),
-            StandardErrorLines = async line =>
+            StandardErrorLines = line =>
             {
                 if (!string.IsNullOrWhiteSpace(line))
-                    await Console.Error.WriteLineAsync($"[mcp:{parameters.ServerId}] {line}");
+                    _logServerError($"[mcp:{parameters.ServerId}] {line}");
             },
         });
     }
@@ -412,5 +423,5 @@ public sealed class McpClientRegistry : IAsyncDisposable
         }, JsonOptions);
     }
 
-    private void Log(string message) => Console.Out.WriteLine("[registry] " + message);
+    private void Log(string message) => _log("[registry] " + message);
 }

@@ -87,6 +87,12 @@ rule, not an enforced one. See [app-modes.md](app-modes.md).
 
 Those seven are the only methods; an unknown one answers `Unknown method '<x>'`.
 
+The registry's log is written through two constructor delegates (`log` gets a ready `[registry] …`
+line, `logError` a `[mcp:{serverId}] …` one); the default writes to `Console`, which is what the
+spawned host needs because the supervisor drains its stdout/stderr into the supervisor log.
+`ToolCore.Tests` passes no-ops, so an integration test spawning a dozen servers does not print a
+dozen `[registry]` lines (see [build-and-test.md](build-and-test.md#quiet-test-output)).
+
 Servers start **lazily and by fingerprint**: `McpClientRegistry.BuildFingerprint` concatenates the
 launch parameters (URL, command, args in order, working directory, env, headers — key-sorted
 case-insensitively), so identical parameters reuse the live connection and a changed one restarts

@@ -14,7 +14,7 @@ public class ToolCreateNewFileTests : BunitContext
     {
         Services.AddRadzenComponents();
         Services.AddSingleton(_vsBridgeMock.Object);
-        Services.AddSingleton(new UiErrorLogger(new Mock<IJSRuntime>().Object));
+        Services.AddSingleton(new UiErrorLogger(new SilentJsRuntime()));
         JSInterop.SetupVoid("highlightCodeElement", _ => true);
     }
 

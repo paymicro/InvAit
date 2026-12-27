@@ -21,7 +21,7 @@ public class HttpClientTransportIntegrationTests
         {
             WaitForHttpEndpoint(port, TimeSpan.FromSeconds(30), server);
 
-            var registry = new McpClientRegistry();
+            var registry = QuietMcpClientRegistry.Create();
             await using (registry)
             {
                 var launch = new McpListToolsParams

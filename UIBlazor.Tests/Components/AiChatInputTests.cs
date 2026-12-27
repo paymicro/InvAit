@@ -99,7 +99,7 @@ public class AiChatInputTests : BunitContext
         Services.AddRadzenComponents();
 
         // AddImageFromDataUrl rejections surface as Radzen notifications logged via UiErrorLogger
-        Services.AddSingleton(new UiErrorLogger(new Mock<IJSRuntime>().Object));
+        Services.AddSingleton(new UiErrorLogger(new SilentJsRuntime()));
         Services.AddSingleton<Radzen.NotificationService>();
 
         // Setup JSInterop for Radzen

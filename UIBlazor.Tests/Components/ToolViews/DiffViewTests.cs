@@ -18,7 +18,7 @@ public class DiffViewTests : BunitContext
     {
         Services.AddRadzenComponents();
         Services.AddSingleton(_vsBridgeMock.Object);
-        Services.AddSingleton(new UiErrorLogger(new Mock<IJSRuntime>().Object));
+        Services.AddSingleton(new UiErrorLogger(new SilentJsRuntime()));
     }
 
     private static DiffEdit CreateEdit(string? oldStr, string newStr, int? approximateLine = null)

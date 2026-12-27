@@ -48,7 +48,6 @@ public class AfTransportAbortTests
 
         private async Task HandleAsync(HttpListenerContext ctx)
         {
-            Console.WriteLine($"[abort-test] server: request {ctx.Request.HttpMethod} {ctx.Request.Url?.PathAndQuery}");
             ctx.Response.StatusCode = 200;
             ctx.Response.ContentType = "text/event-stream";
             ctx.Response.SendChunked = true;
@@ -119,7 +118,6 @@ public class AfTransportAbortTests
     [Fact(Timeout = 20000)]
     public async Task Cancel_HonestlyAborts_ConnectionServerSide()
     {
-        Console.WriteLine("[abort-test] start");
         await using var server = new TerminatingSseServer();
         var baseAddress = server.Start();
 
@@ -147,7 +145,6 @@ public class AfTransportAbortTests
             await foreach (var update in enumeration)
             {
                 updates++;
-                Console.WriteLine($"[abort-test] client: update#{updates}");
                 if (updates >= 2)
                 {
                     break;
@@ -169,7 +166,6 @@ public class AfTransportAbortTests
     [Fact(Timeout = 20000)]
     public async Task AfCompletionsAdapter_Cancel_DisconnectsServer()
     {
-        Console.WriteLine("[gw-test] start");
         await using var server = new TerminatingSseServer();
         var baseAddress = server.Start();
 
@@ -195,6 +191,7 @@ public class AfTransportAbortTests
             [new WireMessage { Role = ChatMessageRole.User, Content = "hi" }], null, session, result, cts.Token);
 
         int deltas = 0;
+        Exception? enumerationError = null;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         try
         {
@@ -213,27 +210,17 @@ public class AfTransportAbortTests
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[gw-test] enumeration ended with {ex.GetType().Name}: {ex.Message}");
+            // The enumeration may end with the abort itself — the assertion below is the observation.
+            // Kept and reported, not swallowed: an unexpected type must be diagnosable from the
+            // failure message instead of being lost with the old debug print.
+            enumerationError = ex;
         }
 
-        Assert.True(deltas >= 1, $"no deltas (server sent {server.EventsSent})");
-        Console.WriteLine($"[gw-test] consumed {deltas} deltas, cancelling");
+        Assert.True(deltas >= 1,
+            $"no deltas (server sent {server.EventsSent}, enumeration ended with {enumerationError?.GetType().Name ?? "none"}: {enumerationError?.Message})");
 
         await cts.CancelAsync();
-        Console.WriteLine("[gw-test] cancelled, waiting for server to notice");
 
         await server.ClientGone.Task.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
-        Console.WriteLine("[gw-test] server noticed disconnect");
-    }
-
-    private sealed class StubToolCallHandler : UIBlazor.Services.Interfaces.IToolCallHandler
-    {
-        public event Action<string>? ApprovalRequired;
-        public event Action<string>? ApprovalResolved;
-        public void PrepareToolsForApprovals(List<UIBlazor.Services.Models.ToolCall> toolCalls) { }
-        public Task ProcessToolCallsAsync(List<UIBlazor.Services.Models.ToolCall> toolCalls, Shared.Contracts.AppMode appMode, CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task HandleApprovalAsync(string toolCallId, bool approved) => Task.CompletedTask;
-        public Task HandleAskUserAnswerAsync(string toolCallId, string answer) => Task.CompletedTask;
-        public void CancelPendingApprovals() { }
     }
 }

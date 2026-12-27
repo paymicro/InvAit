@@ -66,7 +66,7 @@ public class VsBridge : IVsBridge, IDisposable
         {
             // Ожидаемый отказ инструмента (файл не найден, нет прав чтения и т.п.) — это
             // РЕЗУЛЬТАТ, а не сбой приложения. Логируем его уровнем WARN в обычные каналы
-            // (devtools-консоль через Console.WriteLine + хост-лог), но никогда не пишем
+            // (devtools-консоль через ConsoleUtils.WriteLineAsync + хост-лог), но никогда не пишем
             // в Console.Error: Blazor WASM реагирует на error-канал показом плашки
             // #blazor-error-ui, и ожидаемый отказ выглядел бы как падение приложения.
             _ = PostLogAsync(new LogEntry
@@ -238,7 +238,7 @@ public class VsBridge : IVsBridge, IDisposable
     }
 
     [JSInvokable("HandleVsMessage")]
-    public Task HandleVsMessageAsync(VsMessage message)
+    public async Task HandleVsMessageAsync(VsMessage message)
     {
         switch (message.Action)
         {
@@ -255,27 +255,25 @@ public class VsBridge : IVsBridge, IDisposable
                     }
                     catch (Exception ex)
                     {
-                        Console.WriteLine($"Error deserializing VsCodeContext: {ex.Message}");
+                        await ConsoleUtils.WriteLineAsync($"Error deserializing VsCodeContext: {ex.Message}", CancellationToken.None);
                     }
                 }
                 break;
             default:
-                Console.WriteLine($"Unknown message action: {message.Action}");
+                await ConsoleUtils.WriteLineAsync($"Unknown message action: {message.Action}", CancellationToken.None);
                 break;
         }
-
-        return Task.CompletedTask;
     }
 
     [JSInvokable("HandleVsResponse")]
-    public Task HandleVsResponseAsync(VsResponse response)
+    public async Task HandleVsResponseAsync(VsResponse response)
     {
         try
         {
             if (string.IsNullOrEmpty(response.CorrelationId))
             {
-                Console.WriteLine("Invalid response received");
-                return Task.CompletedTask;
+                await ConsoleUtils.WriteLineAsync("Invalid response received", CancellationToken.None);
+                return;
             }
 
             if (_pendingRequests.TryRemove(response.CorrelationId, out var tcs))
@@ -287,7 +285,7 @@ public class VsBridge : IVsBridge, IDisposable
             }
             else
             {
-                Console.WriteLine($"No pending request found for correlationId: {response.CorrelationId}");
+                await ConsoleUtils.WriteLineAsync($"No pending request found for correlationId: {response.CorrelationId}", CancellationToken.None);
 
                 // A response nobody awaits is the ONLY symptom a crossed or duplicated correlation
                 // id has, and it used to reach the browser console alone — which the user cannot read
@@ -309,10 +307,8 @@ public class VsBridge : IVsBridge, IDisposable
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Error handling VS response: {ex.Message}");
+            await ConsoleUtils.WriteLineAsync($"Error handling VS response: {ex.Message}", CancellationToken.None);
         }
-
-        return Task.CompletedTask;
     }
 
     private async Task EnsureInitializedAsync()

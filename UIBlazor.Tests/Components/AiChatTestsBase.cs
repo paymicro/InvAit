@@ -56,7 +56,7 @@ public abstract class AiChatTestsBase : BunitContext
         // Настоящий сервис считает включённым всё, чего нет в списке отключённых;
         // у мока default(bool) = false отклонил бы любую слэш-команду скилла.
         MockSkillService.Setup(x => x.IsSkillEnabled(It.IsAny<string>())).Returns(true);
-        ErrorLogger = new UiErrorLogger(new Mock<IJSRuntime>().Object);
+        ErrorLogger = new UiErrorLogger(new SilentJsRuntime());
 
         // The turn loop owns the tool batch: approvals are prepared once and the batch runs
         // through the handler exactly once. Verified by the turn-loop tests.

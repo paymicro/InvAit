@@ -19,7 +19,7 @@ public class McpClientRegistryIntegrationTests
     {
         IntegrationGate.SkipIfDisabled();
 
-        var registry = new McpClientRegistry();
+        var registry = QuietMcpClientRegistry.Create();
         await using (registry)
         {
             var tools = (await registry.ListToolsAsync(new McpListToolsParams
@@ -44,7 +44,7 @@ public class McpClientRegistryIntegrationTests
     {
         IntegrationGate.SkipIfDisabled();
 
-        var registry = new McpClientRegistry();
+        var registry = QuietMcpClientRegistry.Create();
         await using (registry)
         {
             var result = await registry.CallToolAsync(new McpCallToolParams
@@ -69,7 +69,7 @@ public class McpClientRegistryIntegrationTests
     {
         IntegrationGate.SkipIfDisabled();
 
-        var registry = new McpClientRegistry();
+        var registry = QuietMcpClientRegistry.Create();
         await using (registry)
         {
             var result = await registry.CallToolAsync(new McpCallToolParams
@@ -90,7 +90,7 @@ public class McpClientRegistryIntegrationTests
     {
         IntegrationGate.SkipIfDisabled();
 
-        var registry = new McpClientRegistry();
+        var registry = QuietMcpClientRegistry.Create();
         await using (registry)
         {
             var result = await registry.CallToolAsync(new McpCallToolParams
@@ -114,7 +114,7 @@ public class McpClientRegistryIntegrationTests
 
         try
         {
-            var registry = new McpClientRegistry();
+            var registry = QuietMcpClientRegistry.Create();
             await using (registry)
             {
                 var pathValue = await CallGetEnv(registry, "PATH");
@@ -135,7 +135,7 @@ public class McpClientRegistryIntegrationTests
     {
         IntegrationGate.SkipIfDisabled();
 
-        var registry = new McpClientRegistry();
+        var registry = QuietMcpClientRegistry.Create();
         await using (registry)
         {
             var result = await registry.CallToolAsync(new McpCallToolParams
@@ -158,7 +158,7 @@ public class McpClientRegistryIntegrationTests
     {
         IntegrationGate.SkipIfDisabled();
 
-        var registry = new McpClientRegistry();
+        var registry = QuietMcpClientRegistry.Create();
         await using (registry)
         {
             var launch = new McpListToolsParams { ServerId = "echo-restart", Command = GetEchoServerExePath() };
@@ -176,7 +176,7 @@ public class McpClientRegistryIntegrationTests
     [Fact]
     public async Task UnknownCommand_ListTools_ThrowsFileNotFound()
     {
-        var registry = new McpClientRegistry();
+        var registry = QuietMcpClientRegistry.Create();
         await using (registry)
         {
             await Assert.ThrowsAnyAsync<Exception>(() => registry.ListToolsAsync(new McpListToolsParams
@@ -192,7 +192,7 @@ public class McpClientRegistryIntegrationTests
     {
         IntegrationGate.SkipIfDisabled();
 
-        var registry = new McpClientRegistry();
+        var registry = QuietMcpClientRegistry.Create();
         await using (registry)
         {
             var v1 = await CallGetEnvWith(registry, "stale-server", new Dictionary<string, string> { ["ECHO_PROBE"] = "v1" }, "ECHO_PROBE");
@@ -209,7 +209,7 @@ public class McpClientRegistryIntegrationTests
     {
         IntegrationGate.SkipIfDisabled();
 
-        var registry = new McpClientRegistry();
+        var registry = QuietMcpClientRegistry.Create();
         await using (registry)
         {
             var tools = (await registry.ListToolsAsync(new McpListToolsParams
@@ -238,7 +238,7 @@ public class McpClientRegistryIntegrationTests
     [Fact]
     public async Task ListTools_EmptyServerId_ThrowsArgumentException()
     {
-        var registry = new McpClientRegistry();
+        var registry = QuietMcpClientRegistry.Create();
         await using (registry)
         {
             await Assert.ThrowsAnyAsync<ArgumentException>(() => registry.ListToolsAsync(
@@ -249,7 +249,7 @@ public class McpClientRegistryIntegrationTests
     [Fact]
     public async Task ListTools_MissingCommandAndUrl_ThrowsArgumentException()
     {
-        var registry = new McpClientRegistry();
+        var registry = QuietMcpClientRegistry.Create();
         await using (registry)
         {
             await Assert.ThrowsAnyAsync<ArgumentException>(() => registry.ListToolsAsync(
@@ -260,7 +260,7 @@ public class McpClientRegistryIntegrationTests
     [Fact]
     public async Task CallTool_MissingToolName_ThrowsArgumentException()
     {
-        var registry = new McpClientRegistry();
+        var registry = QuietMcpClientRegistry.Create();
         await using (registry)
         {
             await Assert.ThrowsAnyAsync<ArgumentException>(() => registry.CallToolAsync(
@@ -278,7 +278,7 @@ public class McpClientRegistryIntegrationTests
     {
         IntegrationGate.SkipIfDisabled();
 
-        var registry = new McpClientRegistry();
+        var registry = QuietMcpClientRegistry.Create();
         await using (registry)
         {
             var marker = "m-" + Guid.NewGuid().ToString("N")[..8];
@@ -324,7 +324,7 @@ public class McpClientRegistryIntegrationTests
     {
         IntegrationGate.SkipIfDisabled();
 
-        var registry = new McpClientRegistry();
+        var registry = QuietMcpClientRegistry.Create();
         await using (registry)
         {
             var result = await registry.CallToolAsync(new McpCallToolParams
@@ -342,6 +342,45 @@ public class McpClientRegistryIntegrationTests
             Assert.DoesNotContain("\\u", result.GetRawText());
             Assert.DoesNotContain("\\u04", text);
         }
+    }
+
+    /// <summary>
+    /// The registry's two channels are delegates, not <c>Console</c>: that is what keeps the test
+    /// run silent while a spawned host still drains them into the supervisor log.
+    /// <para>
+    /// Both channels are asserted: the lifecycle line (<c>log</c>) and the server's stderr
+    /// (<c>logError</c>). Reverting either to <c>Console</c> makes this test fail — the no-op
+    /// factory is what every other test in this file relies on.
+    /// </para>
+    /// </summary>
+    [Fact]
+    public async Task RegistryLog_GoesThroughTheSeam()
+    {
+        IntegrationGate.SkipIfDisabled();
+
+        var lines = new List<string>();
+        var serverErrors = new List<string>();
+        var registry = QuietMcpClientRegistry.Create(log: lines.Add, logError: serverErrors.Add);
+        await using (registry)
+        {
+            await registry.ListToolsAsync(new McpListToolsParams
+            {
+                ServerId = "seam-test",
+                Command = GetEchoServerExePath(),
+            }, CancellationToken.None);
+
+            await registry.StopAllAsync();
+        }
+
+        // The stderr reader is a background task of the transport: the line may arrive after the
+        // tool call has already returned.
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (serverErrors.Count == 0 && DateTime.UtcNow < deadline)
+            await Task.Delay(20, CancellationToken.None);
+
+        Assert.Contains(lines, l => l.Contains("seam-test", StringComparison.Ordinal) && l.Contains("started", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains("seam-test", StringComparison.Ordinal) && l.Contains("stopped", StringComparison.Ordinal));
+        Assert.Contains(serverErrors, l => l.Contains("echo server starting", StringComparison.Ordinal));
     }
 
     private static string Text(JsonElement toolResult)

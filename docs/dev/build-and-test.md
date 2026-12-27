@@ -3,8 +3,10 @@
 How the VSIX is produced, why only MSBuild produces it, and how each suite runs.
 
 Owner of this topic: any change to `InvAit/scripts/buildRelease.cmd`, the `Exec` targets of
-`InvAit.csproj`, `global.json`, `ToolCore.Tests/IntegrationGate.cs` or the jobs of
-`.github/workflows/coverage.yml` belongs here in the SAME change.
+`InvAit.csproj`, `global.json`, `ToolCore.Tests/IntegrationGate.cs`, the jobs of
+`.github/workflows/coverage.yml`, or a test-output seam (`ConsoleUtils.Writer`, `ConsoleSeam`,
+`UIBlazor.Tests/TestSetup.cs`, `SilentJsRuntime`, `McpClientRegistry`'s log delegates) belongs
+here in the SAME change.
 
 ## The VSIX build
 
@@ -71,6 +73,34 @@ projects, installs `wasm-tools`, then runs the same suites plus `dotnet run --pr
 VersionSync/VersionSync.csproj -- --check` (writes nothing, fails on a drifted file), `UIBlazor.Tests`
 with coverlet and `ToolCore.Tests` twice — unit-only, then integration. It does NOT build the VSIX:
 no Linux runner has the VS SDK targets.
+
+## Quiet test output
+
+The suites print nothing but the run summary. Three sources used to flood that output, and each
+needed a different fix — muffling the model instead of the seam is how one of them came back:
+
+| Noise | Source | Fix |
+|-------|--------|-----|
+| `[registry] MCP server '…' started.` | `McpClientRegistry` wrote to `Console.Out` / `Console.Error` — the HOST's channels | the constructor's `log` / `logError` delegates; tests pass no-ops (`QuietMcpClientRegistry`), the default still writes to `Console` (`McpHost` relies on that). Both channels are pinned by `RegistryLog_GoesThroughTheSeam` on an integration run |
+| `[UiErrorLogger] Failed to post log entry to host: Unable to cast …` | a `Moq<IJSRuntime>` setup typed `InvokeAsync<object>` also answered the `IJSVoidResult` overload `InvokeVoidAsync` calls | `SilentJsRuntime` (`UIBlazor.Tests/Utils`), a hand-written `IJSRuntime` stub; a `Moq` mock cannot tell the two closed types apart |
+| `[ERROR] [HTTP transport] …` with a stack trace | negative tests legitimately log through `UiErrorLogger` / `VsBridge` | `ConsoleUtils.Writer` is set to a no-op in `TestSetup` (the assembly fixture) |
+
+The console has ONE seam for stdout (`ConsoleUtils.Writer`), and production keeps the default:
+every stdout UI write goes through `ConsoleUtils.WriteLineAsync`, including the `VsBridge` message
+handlers. The ERROR channel is deliberately NOT routed there — `Throttle.LogFailure` writes to
+`Console.Error` and that channel is exactly what Blazor WASM watches for the `#blazor-error-ui`
+banner. A test that must READ the console takes `ConsoleSeam.Capture(...)` (a semaphore-backed
+scoped handle, so the seam users serialise) — never `Console.SetOut`, which would race the
+parallel run (`MaxThreads = 16`).
+
+Because the seam is process-wide, an assertion on captured text must carry a per-run token: a
+different test logging the same message in parallel would otherwise satisfy it. The assertion is
+on the console LINE the logger wrote (the failure branch included), not on the model of logs.
+`VsBridgeTests` reads the collected entries in its own fake host, so the sink quiets the console
+without hiding anything a test asserts on.
+
+`AfTransportAbortTests` had leftover `[abort-test]` / `[gw-test]` debug prints; its assertions are
+the observation.
 
 ## Integration tests
 
