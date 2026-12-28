@@ -124,11 +124,13 @@ export function stubFsTree(files: Record<string, Buffer | string>): VirtualFsTre
 }
 
 /** Create a fake fs.Dirent-like object. */
-export function dirent(name: string, isDir: boolean) {
+export function dirent(name: string, isDir: boolean, isLink = false) {
     return {
         name,
         isDirectory: () => isDir,
         isFile: () => !isDir,
+        // A real Dirent always carries this predicate; code under test may call it on every entry.
+        isSymbolicLink: () => isLink,
         parentPath: '/fake',
     };
 }

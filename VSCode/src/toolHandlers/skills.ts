@@ -6,8 +6,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { ToolResult } from './types';
-import { walkFiles, listDir } from './fileUtils';
+import { SKIP_DIRS, ToolResult } from './types';
+import { walkFiles } from './fileUtils';
 
 // ---------------------------------------------------------------------------
 // YAML frontmatter parsing (port from C# skill parsing)
@@ -50,47 +50,126 @@ export function parseYamlFrontmatter(lines: string[]): { name: string; descripti
 // Skill file discovery
 // ---------------------------------------------------------------------------
 
+/**
+ * Maximum folder levels between a search root and the folder that HOLDS a SKILL.md:
+ * `.agents/skills/{name}` is 3. The SAME rule and the same number as `ToolCore/SkillDiscovery.cs`
+ * in the VS host — the two hosts share no code, so a change to the depth limit, the `skills`
+ * segment rule, the SKIP_DIRS list or the name fold must be made in BOTH places.
+ *
+ * WHY A LIMIT AT ALL: unrestricted discovery pulled vendored and test skills into the prompt, e.g.
+ * `.vscode-test/vscode-win32-x64-archive-1.147.0/8a14f0cc1b/resources/app/extensions/copilot/
+ * assets/prompts/skills/`, so the model spent context on skills nobody wrote.
+ */
+const MAX_SKILL_FOLDER_DEPTH = 3;
+
+/**
+ * Folds a name to UPPER case, ASCII ONLY, on purpose: that is the one fold Node and the CLR agree
+ * on byte for byte. There is no portable Unicode fold to borrow — `toUpperCase()` expands `ß` to
+ * `SS` and folds `ı` to `I` while the CLR's `OrdinalIgnoreCase` does neither, and the CLR differs
+ * from ITSELF (`ς` vs `σ` is equal on net11, the tests, and not on net48, the VS host), so exact
+ * parity for a non-ASCII name is not a thing this pair of hosts can promise. ASCII letters are
+ * what skill folder names are actually made of; anything else is compared verbatim.
+ */
+function foldOrdinal(name: string): string {
+    let folded = '';
+    for (let i = 0; i < name.length; i++) {
+        const code = name.charCodeAt(i);
+        folded += code >= 0x61 && code <= 0x7a ? String.fromCharCode(code - 0x20) : name[i];
+    }
+    return folded;
+}
+
+/**
+ * Ordinal compare of two names, case-insensitively — the twin of the `StringComparer.OrdinalIgnoreCase`
+ * sort in `SkillDiscovery.cs`. The fold is to UPPER case, as in .NET: the ASCII range
+ * `[ \\ ] ^ _ ` (0x5B-0x60) sorts before letters when lowercased and after `Z` when uppercased, so
+ * a lowercasing comparator would pick a different shadow winner. `localeCompare` differs as well.
+ * See `foldOrdinal` for why the fold stops at ASCII.
+ */
+function compareOrdinalIgnoreCase(a: string, b: string): number {
+    const left = foldOrdinal(a);
+    const right = foldOrdinal(b);
+    return left < right ? -1 : left > right ? 1 : 0;
+}
+
+/**
+ * Classifies a directory entry BY ITS TARGET, as `Directory.GetDirectories`/`GetFiles` do. Node's
+ * `Dirent.isDirectory()` is lstat-based, so a symlink (a Windows junction) to a folder reports
+ * `false` and the walk would silently skip a `skills` folder that is a link — while VS finds it.
+ */
+function isDirectoryEntry(dirPath: string, entry: fs.Dirent): boolean {
+    if (!entry.isSymbolicLink()) return entry.isDirectory();
+    try {
+        return fs.statSync(path.join(dirPath, entry.name)).isDirectory();
+    } catch {
+        return false;
+    }
+}
+
 function findSkillFiles(workspaceRoot: string): { name: string; filePath: string }[] {
     const skills: { name: string; filePath: string }[] = [];
+    // One seen-set for BOTH roots: a local skill shadows a global one with the same name,
+    // otherwise the model gets two entries with one name and the second is unreachable
+    // (read_skill_content resolves by name). Keys are ordinal-folded: the comparison is
+    // case-insensitive, as in `SkillDiscovery._seen`.
     const seen = new Set<string>();
 
     // Local skills (priority)
-    const localSkillsDir = path.join(workspaceRoot, 'skills');
-    collectSkillFiles(localSkillsDir, skills, seen);
+    collectSkillFiles(workspaceRoot, skills, seen);
 
-    // Also search recursively in workspace for skills directories
-    const localAll = walkFiles(workspaceRoot);
-    for (const file of localAll) {
-        const basename = path.basename(file);
-        if (basename.toUpperCase().endsWith('SKILL.MD') && file.includes(path.sep + 'skills' + path.sep)) {
-            const folderName = path.basename(path.dirname(file));
-            if (!seen.has(folderName)) {
-                seen.add(folderName);
-                skills.push({ name: folderName, filePath: file });
-            }
-        }
-    }
-
-    // Global skills
-    const globalSkillsDir = path.join(os.homedir(), '.agents', 'skills');
-    collectSkillFiles(globalSkillsDir, skills, seen);
+    // Global skills — from ~/.agents, so .agents/skills/{name} fits the same depth limit
+    collectSkillFiles(path.join(os.homedir(), '.agents'), skills, seen);
 
     return skills;
 }
 
-function collectSkillFiles(dirPath: string, skills: { name: string; filePath: string }[], seen: Set<string>): void {
-    if (!fs.existsSync(dirPath) || !fs.statSync(dirPath).isDirectory()) return;
-    const allFiles = listDir(dirPath, true);
-    for (const file of allFiles) {
-        const basename = path.basename(file);
-        if (basename.toUpperCase().endsWith('SKILL.MD')) {
-            const folderName = path.basename(path.dirname(file));
-            if (!seen.has(folderName)) {
-                seen.add(folderName);
-                skills.push({ name: folderName, filePath: file });
+/**
+ * Walks `root` up to MAX_SKILL_FOLDER_DEPTH folders deep and collects every `*SKILL.md` whose
+ * folder path contains a `skills` segment (case-insensitive). Directories are visited in sorted
+ * order so the result does not depend on the filesystem and the two hosts agree on which
+ * same-named skill shadows the other.
+ */
+function collectSkillFiles(root: string, skills: { name: string; filePath: string }[], seen: Set<string>): void {
+    if (!fs.existsSync(root)) return;
+
+    const walk = (dirPath: string, segments: string[]): void => {
+        let entries: fs.Dirent[];
+        try {
+            entries = fs.readdirSync(dirPath, { withFileTypes: true }) as fs.Dirent[];
+        } catch {
+            // An unreadable folder must not lose the rest of the tree.
+            return;
+        }
+        entries = [...entries].sort((a, b) => compareOrdinalIgnoreCase(a.name, b.name));
+
+        const depth = segments.length;
+        const inSkillsFolder = segments.some(s => foldOrdinal(s) === 'SKILLS');
+
+        // A SKILL.md in the root itself has no skill folder, and one outside a `skills` folder is
+        // not a skill either.
+        if (depth > 0 && inSkillsFolder) {
+            for (const entry of entries) {
+                if (isDirectoryEntry(dirPath, entry) || !foldOrdinal(entry.name).endsWith('SKILL.MD')) continue;
+                const folderName = path.basename(dirPath);
+                const key = foldOrdinal(folderName);
+                if (!seen.has(key)) {
+                    seen.add(key);
+                    skills.push({ name: folderName, filePath: path.join(dirPath, entry.name) });
+                }
             }
         }
-    }
+
+        // At MAX_SKILL_FOLDER_DEPTH a child folder would be one level too deep.
+        if (depth >= MAX_SKILL_FOLDER_DEPTH) return;
+
+        for (const entry of entries) {
+            if (!isDirectoryEntry(dirPath, entry)) continue;
+            if (SKIP_DIRS.some(skipped => foldOrdinal(skipped) === foldOrdinal(entry.name))) continue;
+            walk(path.join(dirPath, entry.name), [...segments, entry.name]);
+        }
+    };
+
+    walk(root, []);
 }
 
 // ---------------------------------------------------------------------------

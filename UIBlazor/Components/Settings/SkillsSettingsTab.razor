@@ -5,11 +5,14 @@
        (локальные в решении, глобальные в ~/.agents/skills), и одна кнопка угадывала бы
        не ту — открывать надо файл конкретного скилла. *@
     <RadzenStack Orientation="Orientation.Horizontal" Gap="0.3rem" JustifyContent="JustifyContent.End">
-        <RadzenButton Icon="refresh" IsBusy="@_reloading" ButtonStyle="ButtonStyle.Light" Size="ButtonSize.Small"
+        <RadzenButton Icon="refresh" IsBusy="@IsLoading" ButtonStyle="ButtonStyle.Light" Size="ButtonSize.Small"
                       title="@SharedResource.RefreshSkills" Click="@OnReloadSkills" />
     </RadzenStack>
 
-    @if (_reloading)
+    @* Спиннер на ПЕРВОМ открытии вкладки, а не только на ручном обновлении: пока
+       GetSkillsMetadataAsync в пути, _skills пуст, и без этой ветки пользователь успевал
+       увидеть «скиллов нет» на пару секунд — пустое состояние было враньём о причине. *@
+    @if (IsLoading)
     {
         <RadzenStack AlignItems="AlignItems.Center">
             <i class="fa-solid fa-sync fa-spin" style="font-size: 40px;" />
@@ -57,7 +60,15 @@
     [Inject] UiErrorLogger UiErrorLogger { get; set; } = null!;
 
     private List<SkillMetadata> _skills = [];
-    private bool _reloading;
+
+    /// <summary>
+    /// Идёт загрузка списка — и первая, и ручное обновление. Одно состояние на обе: «список ещё
+    /// не прочитан» и «список перечитывается» рисуются одинаково, а два флага могли бы разойтись
+    /// (спиннер виден, IsBusy у кнопки — нет). СЧЁТЧИК, а не флаг: два наложившихся обновления
+    /// закончились бы тем, что первое погасило спиннер у ещё идущего второго.
+    /// </summary>
+    private int _pendingLoads;
+    private bool IsLoading => _pendingLoads > 0;
     private bool _loadFailed;
 
     /// <summary>
@@ -73,6 +84,7 @@
 
     private async Task LoadSkillsAsync()
     {
+        _pendingLoads++;
         try
         {
             // GetSkillsMetadataAsync отдаёт ВСЕ скиллы, включая отключённые — иначе включить
@@ -87,6 +99,10 @@
             Logger.LogError(ex, "Failed to load skills");
             _loadFailed = true;
         }
+        finally
+        {
+            _pendingLoads--;
+        }
     }
 
     private async Task OnSkillToggledAsync(SkillMetadata skill, bool enabled)
@@ -96,7 +112,7 @@
 
     private async Task OnReloadSkills()
     {
-        _reloading = true;
+        _pendingLoads++;
         StateHasChanged();
         try
         {
@@ -112,7 +128,7 @@
         }
         finally
         {
-            _reloading = false;
+            _pendingLoads--;
             StateHasChanged();
         }
     }

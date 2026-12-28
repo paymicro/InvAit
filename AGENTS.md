@@ -103,9 +103,10 @@ server. → [app-modes.md](docs/dev/app-modes.md), [mcp.md](docs/dev/mcp.md)
 
 ## Skills & Rules
 
-`*SKILL.md` with YAML frontmatter: local `{solutionDir}/**/skills/**` first, then
-`~/.agents/skills/**`; only metadata enters the prompt and the content is loaded on demand by
-`read_skill_content`. Rules: global `~/.agents/rules.md` plus local `.agents/rules.md`, concatenated.
+`*SKILL.md` with YAML frontmatter, at most 3 folders below the search root
+(`{solutionDir}/.agents/skills/{name}`): local first, then from `~/.agents`. Only metadata enters
+the prompt and the content is loaded on demand by `read_skill_content`. Rules: global
+`~/.agents/rules.md` plus local `.agents/rules.md`, concatenated.
 → [skills-and-rules.md](docs/dev/skills-and-rules.md)
 
 ## Sessions

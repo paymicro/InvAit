@@ -63,6 +63,78 @@ public class SkillsSettingsTabTests : BunitContext
     }
 
     [Fact]
+    public async Task FirstOpen_WhileLoading_ShowsSpinnerInsteadOfEmptyState()
+    {
+        // Arrange — хост ещё не ответил: без спиннера пользователь на пару секунд
+        // видел «скиллов нет» и только потом настоящий список.
+        var pending = new TaskCompletionSource<List<SkillMetadata>>();
+        _mockSkillService.Setup(x => x.GetSkillsMetadataAsync(It.IsAny<CancellationToken>()))
+            .Returns(pending.Task);
+
+        // Act — рендер на момент, когда задача ещё в пути
+        var cut = Render<SkillsSettingsTab>();
+
+        // Assert
+        Assert.NotEmpty(cut.FindAll("i.fa-sync.fa-spin"));
+        Assert.DoesNotContain(SharedResource.NoSkills, cut.Markup);
+
+        pending.SetResult([new SkillMetadata { Name = "code-review", Description = "Review code quality" }]);
+
+        await cut.WaitForAssertionAsync(() => Assert.Contains("code-review", cut.Markup));
+        Assert.Empty(cut.FindAll("i.fa-sync.fa-spin"));
+    }
+
+    [Fact]
+    public async Task ManualRefresh_ShowsSpinner_UntilTheListArrives()
+    {
+        // Arrange — спиннер на ручном обновлении — то же состояние, что и первая загрузка.
+        var pending = new TaskCompletionSource<List<SkillMetadata>>();
+        _mockSkillService.Setup(x => x.RefreshCacheAsync(It.IsAny<CancellationToken>()))
+            .Returns(pending.Task);
+        var cut = Render<SkillsSettingsTab>();
+
+        // Act
+        cut.Find($"button[title='{SharedResource.RefreshSkills}']").Click();
+
+        // Assert
+        Assert.NotEmpty(cut.FindAll("i.fa-sync.fa-spin"));
+        Assert.DoesNotContain(SharedResource.NoSkills, cut.Markup);
+
+        pending.SetResult([new SkillMetadata { Name = "fresh-skill", Description = "Appeared on disk" }]);
+
+        await cut.WaitForAssertionAsync(() => Assert.Contains("fresh-skill", cut.Markup));
+        Assert.Empty(cut.FindAll("i.fa-sync.fa-spin"));
+    }
+
+    [Fact]
+    public async Task RefreshDuringTheFirstLoad_KeepsSpinnerUntilBothFinish()
+    {
+        // Arrange — два наложившихся обновления: булев флаг погасил бы спиннер, когда ответит
+        // первое, хотя второе ещё в пути. Поэтому счётчик.
+        var firstLoad = new TaskCompletionSource<List<SkillMetadata>>();
+        var refresh = new TaskCompletionSource<List<SkillMetadata>>();
+        _mockSkillService.Setup(x => x.GetSkillsMetadataAsync(It.IsAny<CancellationToken>()))
+            .Returns(firstLoad.Task);
+        _mockSkillService.Setup(x => x.RefreshCacheAsync(It.IsAny<CancellationToken>()))
+            .Returns(refresh.Task);
+        var cut = Render<SkillsSettingsTab>();
+
+        // Act — первая загрузка ещё идёт, пользователь жмёт обновление
+        cut.Find($"button[title='{SharedResource.RefreshSkills}']").Click();
+        firstLoad.SetResult([new SkillMetadata { Name = "stale", Description = "Answered first" }]);
+
+        // Assert — второе обновление ещё в пути, спиннер на месте. Круг через диспетчер, а не
+        // Task.Yield: FindAll не заставляет перерисовать, и на старом маркапе ассерт прошёл бы
+        // даже у сломанного компонента.
+        await cut.InvokeAsync(() => { });
+        Assert.NotEmpty(cut.FindAll("i.fa-sync.fa-spin"));
+
+        refresh.SetResult([new SkillMetadata { Name = "fresh", Description = "Answered second" }]);
+        await cut.WaitForAssertionAsync(() => Assert.Contains("fresh", cut.Markup));
+        Assert.Empty(cut.FindAll("i.fa-sync.fa-spin"));
+    }
+
+    [Fact]
     public void WithSkills_RendersNameAndDescription()
     {
         // Arrange

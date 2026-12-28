@@ -97,6 +97,8 @@
 
 ## 📦 Requirements
 ### **Visual Studio:** 2022 (17.14+) or 2026 (18.0+)
-- **Runtimes:** .NET Framework 4.8 and .NET 10 (the `McpHost` process is framework-dependent). Building from source also needs the .NET 11 SDK for `UIBlazor`.
+- **Runtimes:** .NET Framework 4.8
+- .NET 10 (the `McpHost` process is framework-dependent). Building from source also needs the .NET 11 SDK for `UIBlazor`.
+- Git. for `bash` tool.
 
 ## 📄 License MIT

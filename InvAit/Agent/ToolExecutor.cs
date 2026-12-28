@@ -1182,41 +1182,28 @@ public class ToolExecutor
     }
 
     #region Skills Support
-    private IEnumerable<string> GetSkillsPaths(string solutionPath)
+    /// <summary>
+    /// Скиллы под двумя корнями, локальные первыми. Правила обнаружения (лимит вложенности
+    /// <see cref="SkillDiscovery.MaxFolderDepth"/> папок, сегмент <c>skills</c>, затенение
+    /// одноимённого скилла) живут в <see cref="SkillDiscovery"/>: у VS Code-хоста свой двойник
+    /// (<c>VSCode/src/toolHandlers/skills.ts</c>).
+    /// </summary>
+    private static IEnumerable<string> GetSkillsPaths(string? solutionPath)
     {
-        var yieldedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Один экземпляр на оба корня: он же держит множество выданных имён, поэтому
+        // локальный скилл затеняет глобальный с тем же именем.
+        var discovery = new SkillDiscovery();
 
-        // 1. Локальные скиллы (приоритет)
-        if (!string.IsNullOrEmpty(solutionPath) && Directory.Exists(solutionPath))
-        {
-            var localSkills = Directory.EnumerateFileSystemEntries(solutionPath, "*SKILL.md", SearchOption.AllDirectories)
-                .Where(path => path.Split(Path.DirectorySeparatorChar).Contains("skills"));
+        // 1. Локальные скиллы (приоритет).
+        foreach (var path in discovery.FindSkillFiles(solutionPath))
+            yield return path;
 
-            foreach (var path in localSkills)
-            {
-                var fileName = Path.GetFileName(Path.GetDirectoryName(path)); // имя последней папки
-                if (yieldedNames.Add(fileName))
-                {
-                    yield return path;
-                }
-            }
-        }
-
-        // 2. Глобальные скиллы
-        var appData = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var globalSkillsDir = Path.Combine(appData, ".agents", "skills");
-        if (Directory.Exists(globalSkillsDir))
-        {
-            var globalSkills = Directory.EnumerateFileSystemEntries(globalSkillsDir, "*SKILL.md", SearchOption.AllDirectories);
-            foreach (var path in globalSkills)
-            {
-                var fileName = Path.GetFileName(Path.GetDirectoryName(path)); // имя последней папки
-                if (yieldedNames.Add(fileName))
-                {
-                    yield return path;
-                }
-            }
-        }
+        // 2. Глобальные скиллы — от корня ~/.agents, чтобы .agents/skills/{name} укладывался
+        // в тот же лимит вложенности, что и локальный скилл.
+        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var globalRoot = Path.Combine(userProfile, ".agents");
+        foreach (var path in discovery.FindSkillFiles(globalRoot))
+            yield return path;
     }
 
     /// <summary>
@@ -1265,7 +1252,10 @@ public class ToolExecutor
                     // скиллы лежат в разных папках, одной общей не бывает.
                     { "filePath", file }
                 });
-                _skillPathByName.Add(name, file);
+                // Индексатор, а не Add: дедуп идёт по имени ПАПКИ, а две разные папки вправе
+                // объявить одно frontmatter-имя — Add бросил бы ArgumentException, запись
+                // выпала бы из списка метаданных, которые уже добавлены выше.
+                _skillPathByName[name] = file;
                 await Logger.LogAsync($"Added skill metadata. {name} - {file}");
             }
             catch (Exception ex)
