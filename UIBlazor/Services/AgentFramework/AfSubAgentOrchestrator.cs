@@ -860,8 +860,9 @@ public sealed class AfSubAgentOrchestrator(
     /// <summary>
     /// Compresses the branch session when it crossed <c>TokensToCompress</c>. The summary stream
     /// is swallowed here (only the badge is visible); <see cref="SubAgentMessage.IsCompressing"/>
-    /// is raised around the call because <see cref="SubAgentMessage.TryAddInterject"/> must
-    /// reject interjects while the history is being rewritten from a snapshot.
+    /// drives that badge. Interjects are NOT refused while it runs: the in-place collapse
+    /// removes only the planned slice by reference, so a message appended after the snapshot
+    /// survives and the next turn's rebuilt wire carries it.
     /// </summary>
     private async Task CompressBranchIfNeededAsync(BranchRun run)
     {

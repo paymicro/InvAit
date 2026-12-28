@@ -294,10 +294,10 @@ public class ConversationSession : BaseOptions
     }
 
     /// <summary>
-    /// Raised after <see cref="SetMessages"/> replaces the whole history.
-    /// Attached mirrors (<see cref="SubAgentMessage"/>) listen to stay in sync:
-    /// context compression rewrites the session directly via SetMessages,
-    /// bypassing the SubAgentMessage wrapper methods.
+    /// Raised after the history list is swapped — <see cref="SetMessages"/> (whole list) and
+    /// <see cref="CollapseMessages"/> (compression, in place). Attached mirrors
+    /// (<see cref="SubAgentMessage"/>) listen to stay in sync: both paths write the session
+    /// directly, bypassing the SubAgentMessage wrapper methods.
     /// </summary>
     internal event Action<List<VisualChatMessage>>? MessagesReplaced;
 

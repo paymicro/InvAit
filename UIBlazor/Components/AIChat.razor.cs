@@ -21,10 +21,10 @@ public partial class AiChat : RadzenComponent
     private bool _callSettings;
 
     /// <summary>
-    /// True while the agent loop is actively running (ProcessStreamAsync in progress),
-    /// false during compression and idle. Gates interjects: a user message sent during
-    /// the stream is added to the session and picked up by the loop at the next turn
-    /// boundary; during compression it is rejected (SetMessages would drop it).
+    /// True while the agent loop is running (its whole turn loop, the mid-run compression gate
+    /// included), false outside it (idle, a manual <c>/compress</c>, the tail of a run). Gates
+    /// interjects: a user message sent while it is true is answered by the loop at the next turn
+    /// boundary; when it is false nothing is left to pick the message up, so it is queued.
     /// </summary>
     private bool _acceptInterjects;
 
@@ -40,6 +40,16 @@ public partial class AiChat : RadzenComponent
     /// stream at all - the old dispatcher returned on IsLoading and swallowed it silently.
     /// </summary>
     private bool _compressQueued;
+
+    /// <summary>
+    /// A user message sent while nothing could answer it (a manual compression in flight, or
+    /// the tail of a run). The message itself is already in the session history: this flag only
+    /// remembers that a run must be started to answer it once the busy operation ends.
+    /// </summary>
+    private bool _messageQueued;
+
+    /// <summary>True while <see cref="DrainQueuedWorkAsync"/> owns the queue.</summary>
+    private bool _draining;
 
     [Inject] private NotificationService NotificationService { get; set; } = null!;
     [Inject] private DialogService DialogService { get; set; } = null!;
@@ -64,9 +74,6 @@ public partial class AiChat : RadzenComponent
             return;
 
         await ChatService.NewSessionAsync();
-        // Очередь /compress привязана к тому прогону, в котором её набрали: в новой сессии
-        // сжатие сработало бы над чужим разговором.
-        _compressQueued = false;
         await InvokeAsync(StateHasChanged);
     }
 
@@ -80,21 +87,25 @@ public partial class AiChat : RadzenComponent
         if (string.IsNullOrWhiteSpace(content) && images is not { Count: > 0 })
             return;
 
-        // Во время сжатия interject отклоняется — компрессия перезаписывает историю из
-        // снапшота и молча потеряла бы сообщение.
-        if (IsLoading && !_acceptInterjects)
-            return;
-
         var userMessage = VisualChatMessage.CreateUser(content, IsShortMessage(content), images);
 
         ChatService.Session.AddMessage(userMessage);
         await ScrollToBottomAsync();
 
-        if (IsLoading)
+        // _draining, не только IsLoading: между концом шага дренажа и его следующей проверкой
+        // IsLoading уже false, и прямой прогон отсюда пошёл бы параллельно с дренажем — два
+        // прогона над одной историей.
+        if (IsLoading || _draining)
         {
             // Interject во время стрима: сообщение уже добавлено в сессию сразу после
             // стримящегося сообщения; агентный цикл подхватит его на границе туров
             // (после завершения текущего tool-тура, до следующего LLM-вызова).
+            // Если цикла нет (ручное сжатие, хвост прогона) — ответить некому: сжатие идёт
+            // по ссылкам и срезает только запланированную середину, так что сообщение
+            // переживёт его и в хвосте истории, а дренаж запустит прогон после него.
+            if (!_acceptInterjects)
+                _messageQueued = true;
+
             await InvokeAsync(StateHasChanged);
             return;
         }
@@ -129,7 +140,8 @@ public partial class AiChat : RadzenComponent
 
     /// <summary>
     /// Ручное сжатие: /compress, кнопка на плашке, хинт в поле ввода. Во время прогона не
-    /// отменяет его и не теряется, а встаёт в очередь — дренаж в <see cref="GetAiResponseAsync"/>.
+    /// отменяет его и не теряется, а встаёт в очередь — дренаж в
+    /// <see cref="DrainQueuedWorkAsync"/>.
     /// </summary>
     private async Task CompressCommandAsync()
     {
@@ -143,7 +155,7 @@ public partial class AiChat : RadzenComponent
             return;
         }
 
-        if (IsLoading)
+        if (IsLoading || _draining)
         {
             // Прогон в полёте: сжатие сейчас отменило бы ответ, который пользователь смотрит,
             // и гонялось бы с историей. Ставим в очередь и отвечаем на нажатие каждый раз:
@@ -155,6 +167,16 @@ public partial class AiChat : RadzenComponent
             return;
         }
 
+        await RunCompressAsync();
+    }
+
+    /// <summary>
+    /// The compression itself, without the busy test: <see cref="CompressCommandAsync"/> queues a
+    /// command typed while the chat is busy, while the drain (the one that IS the busy state) must
+    /// run the step it took out of the queue.
+    /// </summary>
+    private async Task RunCompressAsync()
+    {
         // Запущенное вручную сжатие закрывает отложенный запрос: очередь — напоминание,
         // а не долг.
         _compressQueued = false;
@@ -171,6 +193,7 @@ public partial class AiChat : RadzenComponent
         {
             IsLoading = false;
             await InvokeAsync(StateHasChanged);
+            await DrainQueuedWorkAsync();
         }
     }
 
@@ -390,16 +413,67 @@ public partial class AiChat : RadzenComponent
         }
         finally
         {
-            // Отложенный /compress срабатывает здесь, а не в finally самого прогона: к этому
+            // Отложенная работа срабатывает здесь, а не в finally самого прогона: к этому
             // моменту терминальное состояние уже наступило (IsLoading == false, история
-            // финальна), так что сжатие видит законченную сессию, а не гоняется с прогоном,
-            // в который его набрали. Сам дренаж — в finally, чтобы упавший прогон не оставил
-            // флаг взведённым до следующего прогона (тогда команда ни выполняется, ни забыта).
-            if (_compressQueued)
+            // финальна), так что и сжатие, и ответ на отложенное сообщение видят законченную
+            // сессию, а не гоняются с прогоном, в который их набрали. Сам дренаж — в finally,
+            // чтобы упавший прогон не оставил флаг взведённым до следующего прогона.
+            await DrainQueuedWorkAsync();
+        }
+    }
+
+    /// <summary>
+    /// Runs the user work queued while the chat was busy (<see cref="_compressQueued"/>,
+    /// <see cref="_messageQueued"/>). A LOOP, not a single step: answering a queued message
+    /// starts a run whose own end may find the next queued item. The re-entrancy guard makes the
+    /// inner call a no-op (the finally of the run a step started lands here) so the OUTER loop
+    /// keeps ownership and serves the rest in order; the same flag is part of the busy test in
+    /// <see cref="SendMessageAsync"/> and <see cref="CompressCommandAsync"/> - between two steps
+    /// IsLoading is false, and a send landing there would otherwise start a parallel run.
+    /// </summary>
+    private async Task DrainQueuedWorkAsync()
+    {
+        if (_draining)
+            return;
+
+        _draining = true;
+        try
+        {
+            while (!IsLoading && (_compressQueued || _messageQueued))
             {
-                _compressQueued = false;
-                await CompressCommandAsync();
+                if (_compressQueued)
+                {
+                    // Flag cleared BEFORE the await: the drain this compression runs on exit
+                    // must not see the same request and compress a second time.
+                    _compressQueued = false;
+                    await RunQueuedStepAsync(RunCompressAsync, "compress");
+                }
+                else
+                {
+                    _messageQueued = false;
+                    await RunQueuedStepAsync(GetAiResponseAsync, "answer the queued message");
+                }
             }
+        }
+        finally
+        {
+            _draining = false;
+        }
+    }
+
+    /// <summary>
+    /// One drain step, isolated: this runs from a <c>finally</c>, so a throw here would both skip
+    /// the rest of the queue and REPLACE the exception the caller was unwinding.
+    /// </summary>
+    private async Task RunQueuedStepAsync(Func<Task> step, string what)
+    {
+        try
+        {
+            await step();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Queued work failed: {What}", what);
         }
     }
 
@@ -421,18 +495,52 @@ public partial class AiChat : RadzenComponent
         // error goes there even if the current session reference changes underneath (autosave
         // persists by instance, so nothing is lost).
         var runSession = ChatService.Session;
+        // Baseline of the user messages THIS run was asked to answer: a bubble present here is
+        // served by this run even when it ends without a visible answer (budget spent -> technical
+        // note). Without the baseline the end-of-run check below would read that same bubble as
+        // "unanswered" again and re-queue it forever.
+        var userIdsAtRunStart = UserMessageIds(runSession);
+
+        // A flag armed while this run was starting (the await before it: CancelResponseAsync) is
+        // already covered by the baseline: this run reads the session for its first turn, so the
+        // message IS answered here and a leftover flag would start a second run over the same
+        // history once the drain loop re-checks.
+        _messageQueued = false;
 
         try
         {
             // Interject window: while the loop streams, user messages are appended to the
             // session and picked up at the END of the current turn (the next turn rebuilds the
-            // request from the session). Closed during compression - that stream is swallowed.
+            // request from the session). Open for the whole loop, the mid-run compression gate
+            // included - that gate runs INSIDE a run, so the message stays in it. A gate that
+            // FAILS ends the run before the next turn; the interject is then answered by the
+            // end-of-run check below, not by the loop.
             _acceptInterjects = true;
             await RunTurnsAsync(runSession, runToken);
         }
         finally
         {
             _acceptInterjects = false;
+
+            // An interject the loop never got to answer: a cancelled turn, an empty answer that
+            // spent the budget and a failed tool batch all leave the loop through a `return`
+            // that never looks for a new user message, so the user's bubble stayed at the end
+            // of the history with nobody to answer it. Not after a cancellation - the user asked
+            // the stop. Three conditions, all needed: the WIRE tail (technical notes are not
+            // context, so an error note after the bubble must not hide it) is a user message, it
+            // arrived DURING this run - a message the run started with was served, and re-queueing
+            // it would loop on a run that ends in a technical note - and the run's session is still
+            // the current one: HandleSessionChanged cleared the queue when the conversation was
+            // switched, and re-arming it here would answer someone else's history. A terminal
+            // ERROR bubble left last is NOT a reason to re-queue: it is the answer of a turn that
+            // was already built from this session, so the model has seen the message.
+            if (!runToken.IsCancellationRequested && ReferenceEquals(runSession, ChatService.Session))
+            {
+                var unanswered = runSession.GetMessagesSnapshot()
+                    .LastOrDefault(m => !m.IsTechnical);
+                if (unanswered is { Role: ChatMessageRole.User } && !userIdsAtRunStart.Contains(unanswered.Id))
+                    _messageQueued = true;
+            }
 
             // A turn may be abandoned mid-stream (error without retry budget, cancellation,
             // interrupted tool batch): close every message. A message left IsStreaming=true is
@@ -1243,6 +1351,12 @@ public partial class AiChat : RadzenComponent
     {
         if (e.PropertyName != nameof(ConversationSession))
             return;
+
+        // Очередь привязана к тому разговору, в котором её набрали: ни /compress, ни ответ на
+        // отложенное сообщение не должны сработать над чужой историей. Чистится здесь, а не
+        // только в NewSessionAsync: сессию меняет и загрузка из списка (LoadSessionAsync).
+        _compressQueued = false;
+        _messageQueued = false;
 
         // No history walk here anymore: the transcript is windowed and every message is prepared
         // lazily on its first materialisation (MessageListView -> MessagePresentation). A full pass

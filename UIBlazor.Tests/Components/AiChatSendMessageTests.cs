@@ -128,12 +128,19 @@ public class AiChatSendMessageTests : AiChatTestsBase
         await firstRun;
     }
 
+    /// <summary>
+    /// Regression for the «messages are not sent during compression» item: the old guard
+    /// (<c>if (IsLoading &amp;&amp; !_acceptInterjects) return;</c>) silently dropped anything the
+    /// user typed while a manual /compress was streaming. The message is appended at once
+    /// (the in-place collapse removes only the planned slice, so it survives) and the run that
+    /// answers it is started once the compression ends.
+    /// </summary>
     [Fact]
-    public async Task SendMessageAsync_DuringCompression_MessageRejected()
+    public async Task SendMessageAsync_DuringCompression_QueuedAndAnsweredAfterCompression()
     {
         // Arrange: the compress command sets IsLoading = true and runs compression —
         // the interject window is closed (_acceptInterjects is only open for the agent loop).
-        // ProcessStreamAsync blocks until released, so IsLoading stays true.
+        CommonOptions.MaxRetries = 1;
         var release = new TaskCompletionSource();
         MockChatService.Setup(x => x.CompressSessionAsync(It.IsAny<ConversationSession>(), It.IsAny<CompletionsResult>(), It.IsAny<CancellationToken>()))
             .Returns(AsyncEnumerable.Empty<ChatDelta>);
@@ -146,6 +153,7 @@ public class AiChatSendMessageTests : AiChatTestsBase
                 It.IsAny<CompletionsResult>(),
                 It.IsAny<CancellationToken>()))
             .Returns(release.Task);
+        SetupTurnScripts();
 
         var cut = Render<AiChat>();
         var compactRun = cut.InvokeAsync(async () => await cut.Instance.HandleCommandAsync(BuiltInCommand.Compress));
@@ -153,17 +161,153 @@ public class AiChatSendMessageTests : AiChatTestsBase
         // Wait until the compression assistant message is added (IsLoading = true).
         await WaitUntilAsync(() => Session.GetMessageCount() >= 1);
 
-        // Act: a message sent during compression must be REJECTED — compression rewrites
-        // the history from a snapshot and would silently drop the interject.
+        // Act: a message typed during compression is not lost.
         await cut.InvokeAsync(async () => await cut.Instance.SendMessageAsync("during compression"));
 
+        // Assert: the message is in the history right away, right after the compression bubble.
         var snapshot = Session.GetMessagesSnapshot();
-        Assert.Single(snapshot);
-        Assert.Equal(ChatMessageRole.Assistant, snapshot[^1].Role);
-        Assert.False(snapshot[^1].Content == "during compression");
+        Assert.Equal(2, snapshot.Count);
+        Assert.Equal("during compression", snapshot[^1].Content);
+        Assert.Equal(ChatMessageRole.User, snapshot[^1].Role);
+
+        // No turn was requested while the compression still streams.
+        MockChatService.Verify(x => x.GetTurnCompletionsAsync(It.IsAny<ConversationSession>(),
+            It.IsAny<VisualChatMessage?>(), It.IsAny<IReadOnlyList<Tool>?>(), It.IsAny<CompletionsResult>(),
+            It.IsAny<CancellationToken>()), Times.Never);
 
         release.TrySetResult();
         await compactRun;
+
+        // Once the compression ended, exactly one run answered the queued message.
+        MockChatService.Verify(x => x.GetTurnCompletionsAsync(It.IsAny<ConversationSession>(),
+            It.IsAny<VisualChatMessage?>(), It.IsAny<IReadOnlyList<Tool>?>(), It.IsAny<CompletionsResult>(),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    /// <summary>
+    /// Two queued items in a row, in the order they arrived: a /compress typed during a run, then
+    /// a message typed while that queued compression streams. The drain is a LOOP with a
+    /// re-entrancy guard - the compression's own finally calls the drain again, and without the
+    /// guard the two would nest and start the answering run twice.
+    /// </summary>
+    [Fact]
+    public async Task QueuedCompress_ThenMessageDuringThatCompression_BothServedInOrder()
+    {
+        CommonOptions.MaxRetries = 1;
+        var runRelease = new TaskCompletionSource();
+        var compressRelease = new TaskCompletionSource();
+        SetupTurnScripts(
+            (_, ct) => StreamUntilReleasedLocal(runRelease, new CompletionsResult(), ct),
+            (_, ct) => StreamDeltasAsync([new ChatDelta { Content = "answer" }], ct));
+
+        var compressCalls = 0;
+        // The compression's summary stream never yields until the gate opens: that is what keeps
+        // the chat busy while the second item is typed.
+        MockChatService.Setup(x => x.CompressSessionAsync(It.IsAny<ConversationSession>(),
+                It.IsAny<CompletionsResult>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                Interlocked.Increment(ref compressCalls);
+                return BlockedStream(compressRelease, CancellationToken.None);
+            });
+        MockChatService.Setup(x => x.SaveSessionAsync()).Returns(Task.CompletedTask);
+        SetupProcessStreamConsume();
+
+        var cut = Render<AiChat>();
+        var run = cut.InvokeAsync(async () => await cut.Instance.SendMessageAsync("start"));
+        await WaitUntilAsync(() => Session.GetMessagesSnapshot()[^1].Content == "streaming...");
+
+        // Queue a /compress mid-run, then let the run finish: the drain serves the compression.
+        await cut.InvokeAsync(async () => await cut.Instance.HandleCommandAsync($"/{BuiltInCommand.Compress}"));
+        runRelease.TrySetResult();
+        await WaitUntilAsync(() => compressCalls == 1);
+
+        // Now type a message while that queued compression is running.
+        await cut.InvokeAsync(async () => await cut.Instance.SendMessageAsync("while compressing"));
+        Assert.Contains(Session.GetMessagesSnapshot(),
+            m => m.Role == ChatMessageRole.User && m.Content == "while compressing");
+
+        compressRelease.TrySetResult();
+
+        // Both queued items were served: one compression, then the run answering the message.
+        await WaitUntilAsync(() => Session.GetMessagesSnapshot().Any(m => m.Content == "answer"));
+        await run;
+        Assert.Equal(1, compressCalls);
+    }
+
+    /// <summary>
+    /// An interject accepted during a run the loop abandons (here: a terminal transport error)
+    /// must still be answered. The loop leaves through a <c>return</c> that never consults
+    /// <c>HasNewUserMessage</c>, so without the end-of-run check the user's bubble sat last in the
+    /// history with nobody to answer it — the old guard did not even accept it, and accepting it
+    /// without a follow-up would be the same lost message with a receipt.
+    /// </summary>
+    [Fact]
+    public async Task SendMessageAsync_InterjectDuringFailingRun_IsAnsweredByFollowUpRun()
+    {
+        CommonOptions.MaxRetries = 1;
+        var release = new TaskCompletionSource();
+        SetupTurnScripts(
+            (_, ct) => FailAfterReleaseAsync(release, ct),
+            (_, ct) => StreamDeltasAsync([new ChatDelta { Content = "answer" }], ct));
+        MockChatService.Setup(x => x.SaveSessionAsync()).Returns(Task.CompletedTask);
+        SetupProcessStreamConsume();
+
+        var cut = Render<AiChat>();
+        var run = cut.InvokeAsync(async () => await cut.Instance.SendMessageAsync("start"));
+        await WaitUntilAsync(() => Session.GetMessagesSnapshot()[^1].Content == "streaming...");
+
+        // Act: interject, then let the run die terminally.
+        await cut.InvokeAsync(async () => await cut.Instance.SendMessageAsync("after the crash"));
+        release.TrySetResult();
+        await run;
+
+        // Assert: the interject did not stay unanswered.
+        await WaitUntilAsync(() => Session.GetMessagesSnapshot().Any(m => m.Content == "answer"));
+        Assert.Contains(Session.GetMessagesSnapshot(),
+            m => m.Role == ChatMessageRole.User && m.Content == "after the crash");
+    }
+
+    /// <summary>
+    /// A conversation switch during a dying run must NOT re-arm the queue from the old run's
+    /// finally: <c>HandleSessionChanged</c> dropped the flags because the queue belongs to the
+    /// conversation it was typed in, and the old run's bubble is not the new conversation's to
+    /// answer.
+    /// </summary>
+    [Fact]
+    public async Task SendMessageAsync_InterjectThenSessionSwitch_RunDoesNotAnswerInNewSession()
+    {
+        CommonOptions.MaxRetries = 1;
+        var release = new TaskCompletionSource();
+        var runs = 0;
+        SetupTurnScripts(
+            (_, ct) =>
+            {
+                Interlocked.Increment(ref runs);
+                return FailAfterReleaseAsync(release, ct);
+            },
+            (_, ct) => StreamDeltasAsync([new ChatDelta { Content = "answer" }], ct));
+        MockChatService.Setup(x => x.SaveSessionAsync()).Returns(Task.CompletedTask);
+        SetupProcessStreamConsume();
+
+        var cut = Render<AiChat>();
+        var run = cut.InvokeAsync(async () => await cut.Instance.SendMessageAsync("start"));
+        await WaitUntilAsync(() => Session.GetMessagesSnapshot()[^1].Content == "streaming...");
+
+        await cut.InvokeAsync(async () => await cut.Instance.SendMessageAsync("belongs to the old chat"));
+
+        // The user switched conversations while the run was still unwinding.
+        var other = new ConversationSession { Id = "other-session-id", Mode = AppMode.Chat };
+        MockChatService.Setup(x => x.Session).Returns(other);
+        await cut.InvokeAsync(() => MockChatService.Raise(x => x.SessionChanged += null,
+            new PropertyChangedEventArgs(nameof(ConversationSession))));
+
+        release.TrySetResult();
+        await run;
+
+        // Assert: nothing started a run in the new conversation, and it stayed empty.
+        Assert.Equal(1, runs);
+        Assert.Empty(other.GetMessagesSnapshot());
     }
 
     /// <summary>

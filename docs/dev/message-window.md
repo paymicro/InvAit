@@ -13,7 +13,7 @@ the window would turn a rendering optimisation into a data-loss bug.
 | [auto-scroll.md](message-window/auto-scroll.md) | The one hop at first overflow, its scope, setting and watcher. |
 | [rendering.md](message-window/rendering.md) | Sub-agent branches, lazy `Prepare`, the snapshot cache. |
 | [extending.md](message-window/extending.md) | Accepted limitations; how to change or extend. |
-| [plaque.md](message-window/plaque.md) | The compress hint, a `/compress` or skill command typed during a run, the divider-row language, the plan action row. |
+| [plaque.md](message-window/plaque.md) | The compress hint, a `/compress`, skill or plain message typed while the chat is busy, the divider-row language, the plan action row. |
 
 ## Related
 

@@ -22,20 +22,68 @@ suggestion menu, so the only feedback was silence.
 | Command | During a run | Why |
 |---------|--------------|-----|
 | `skill:{name}` | interject | a skill command IS a message (`InvokeSkillAsync` ends in `SendMessageAsync`); the open interject window appends it and the turn loop picks it up at the turn boundary |
-| `/compress` | queued | compressing mid-run would cancel the answer the user is watching and rewrite the history from a snapshot the run still appends to — so `_compressQueued` is set and drained in `GetAiResponseAsync` right AFTER the run reached its terminal state |
+| `/compress` | queued | compressing mid-run would cancel the answer the user is watching and rewrite the history from a snapshot the run still appends to — so `_compressQueued` is set and drained right AFTER the run reached its terminal state |
 | `/compress` while compressing | no-op + notification | `_isCompressing` already owns the history; a second pass would rewrite it from a second snapshot. The refusal neither runs nor queues |
 
-- **The drain sits in `GetAiResponseAsync`, in a `finally` around the run call — never in the
-run's own `finally`.** That one owns the terminal state of the RUN; the queued command is what the
-user asked NEXT, and by the time the drain runs `IsLoading` is false and the history is final, so
-the compression sees a finished session. A `finally` rather than a plain post-`await` line because
-a run that throws must neither lose the request nor leave `_compressQueued` armed for the next run.
+- **The drain runs in a `finally` around the run call and around the manual compression, never in the
+run's own `finally`.** That one owns the terminal state of the RUN; the queued item is what the user
+asked NEXT, and by the time the drain runs `IsLoading` is false and the history is final, so the
+compression (or the answering run) sees a finished session. A `finally` rather than a plain
+post-`await` line because a failed run must neither lose the request nor leave a flag armed for the
+next run; and each step is caught on its own (`RunQueuedStepAsync`) because a throw from a `finally`
+would skip the rest of the queue AND replace the exception being unwound.
 - **Every press is answered** (`CommandCompressQueued` notification, flag set again) — a run has
 many turns, and silence on the second press would be the same lost command, only quieter.
 - **A compression that starts immediately clears the flag**: the queue is a reminder of a request
 not yet served, not a debt to be paid twice.
-- **A new session clears the flag too**: the queue belongs to the run it was typed in, and firing
-it in a different conversation would compress someone else's history.
+- **A new session clears the flag too** (`HandleSessionChanged`, which covers both `NewSessionAsync`
+and loading a session from the list): the queue belongs to the conversation it was typed in, and
+firing it in a different conversation would compress (or answer) someone else's history.
+
+## A message typed while the chat is busy
+
+Sending is never refused: `AiChatInput.CanSend` asks only whether there is text or an attachment (no
+`IsLoading` in it at all — the input and the send button stay live while a run or a compression
+streams), and `SendMessageAsync` appends the message to the session FIRST, then decides who answers it.
+
+| Who is busy | What happens | Why |
+|---|---|---|
+| the agent loop (`_acceptInterjects`) | interject | the loop rebuilds its wire from the session at the next turn boundary — nothing else to do |
+| a manual `/compress` | `_messageQueued`, answered by a run started after the compression | there is no loop to pick it up; the in-place collapse removes only the PLANNED slice by reference, so a message appended after the snapshot survives and is the last user turn of the next run |
+| the tail of a run (`IsLoading` true, loop already finished) | `_messageQueued` | same: the final wire is being persisted and the loop will not read the session again |
+| the loop ended abnormally (cancelled turn, exhausted retries, failed tool batch) leaving a user message last | `_messageQueued`, unless the run was cancelled | the loop leaves through `return`s that never consults `HasNewUserMessage`, so an accepted interject sat at the end of the history with nobody to answer it |
+
+- **"Left unanswered" is judged on the wire tail AND by identity**: the last non-technical message is
+  a user message that was NOT in the session when this run started (`userIdsAtRunStart`). Both halves
+  matter — technical notes are not context, so an error note after the bubble must not hide it; and a
+  message the run started with was SERVED, so counting it again loops the queue on every run that ends
+  in a technical note (exhausted retries leave "empty response" there, with the user bubble still the
+  wire tail). The run's session must also still be the current one (`ReferenceEquals(runSession,
+  ChatService.Session)`): `HandleSessionChanged` drops the queue on a conversation switch, and re-arming
+  it from the old run's `finally` would answer the new conversation's history with the old bubble.
+- **The old `if (IsLoading && !_acceptInterjects) return;` guard is gone, along with the same
+`|| IsCompressing` clause in `SubAgentMessage.TryAddInterject`.** Both were written when compression
+replaced the whole list (`SetMessages`), which really did drop anything appended during the summary;
+the in-place collapse made the premise false, and the guard became a silent discard of what the user
+typed.
+- **The queue is drained by ONE loop (`DrainQueuedWorkAsync`), not by recursion.** Answering a queued
+message starts a run whose own end may find the next queued item; a `_draining` guard makes that inner
+drain a no-op so the OUTER loop keeps ownership and serves the rest in order. The guard is also part of
+the busy test (`IsLoading || _draining` in `SendMessageAsync` / `CompressCommandAsync`): between the end
+of one drain step and the next iteration `IsLoading` is already false, and a send landing in that
+window would otherwise start a run of its own, in parallel with the drain.
+- **The drain runs `RunCompressAsync`, never `CompressCommandAsync`.** The command entry point is
+the one that tests the busy state, and `_draining` IS that state — a drain calling the command would
+re-queue the /compress it just took and spin forever. Same split as `GetAiResponseAsync` versus
+`SendMessageAsync`.
+- **A queued flag armed while the run was starting is dropped** (`_messageQueued = false` right
+after the baseline is taken in `GetAiResponseInternalAsync`) — the run is about to build its first
+turn from the session, so that message IS answered by this run, and the leftover flag would start a
+second one over the same history.
+- **A queued message carries no payload:** the message itself is in the session (the autosave pump
+has already been scheduled for it), the flag only says that the run answering it still has to start.
+Clearing it before the await is therefore safe — a crash between the two loses nothing but the
+automatic follow-up.
 
 ## One visual language for "this is not a turn"
 

@@ -270,21 +270,47 @@ public class SubAgentMessageTests
     }
 
     [Fact]
-    public void TryAddInterject_Compressing_ReturnsFalse_NothingAdded()
+    public void TryAddInterject_Compressing_AcceptedAndSurvivesCollapse()
     {
-        // Arrange: a running branch that is compressing — compression rewrites the session
-        // history from a snapshot and would silently drop the interject.
+        // Arrange: a running branch that is compressing. The old guard refused the interject on
+        // the stale premise «compression rewrites the history from a snapshot and would drop it» —
+        // the in-place collapse removes only the PLANNED slice BY REFERENCE, so a message appended
+        // after the snapshot survives and the next turn's wire carries it.
         var subAgent = new SubAgentMessage { Status = SubAgentStatus.Running, IsCompressing = true };
         var session = new ConversationSession { Id = "subagent_test" };
         subAgent.AttachSession(session);
 
+        // 8 alternating turns — the shape PlanCompression actually works on — added BEFORE the
+        // compression snapshot, so the plan cannot see the interject.
+        for (var i = 0; i < 4; i++)
+        {
+            session.AddMessage(VisualChatMessage.CreateUser($"u{i}"));
+            session.AddMessage(new VisualChatMessage { Role = ChatMessageRole.Assistant, Content = $"a{i}" });
+        }
+        var planned = ChatService.PlanCompression(session.GetMessagesSnapshot());
+
         // Act
         var accepted = subAgent.TryAddInterject("message during compression");
 
-        // Assert
-        Assert.False(accepted);
-        Assert.Empty(subAgent.GetMessages());
-        Assert.Empty(session.GetMessagesSnapshot());
+        // Assert: accepted and mirrored into the session the branch loop rebuilds its wire from.
+        Assert.True(accepted);
+        var interject = subAgent.GetMessages()[^1];
+        Assert.Equal("message during compression", interject.Content);
+        Assert.True(interject.IsInterject);
+        Assert.Same(interject, session.GetMessagesSnapshot()[^1]);
+
+        // The collapse the compression performs on that plan: the interject is not in the plan,
+        // so it stays and the next turn's wire carries it.
+        Assert.DoesNotContain(interject, planned);
+        Assert.True(session.CollapseMessages(planned,
+            new VisualChatMessage { Role = ChatMessageRole.Assistant, Content = "summary" }));
+
+        Assert.Contains(interject, session.GetMessagesSnapshot());
+        // The collapse event hands the post-collapse snapshot to the branch's own mirror: the
+        // interject must be in the list the sub-agent view renders, not only in the session.
+        Assert.Contains(interject, subAgent.GetMessages());
+        Assert.Contains(session.BuildWire("sys", contentFilter: null, live: null).Messages,
+            m => m.Content == "message during compression");
     }
 
     [Theory]

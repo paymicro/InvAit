@@ -513,7 +513,8 @@
         if (string.IsNullOrWhiteSpace(text))
             return;
 
-        // Отклоняется вне Running/NeedAction/Compressing (guard внутри).
+        // Отклоняется вне Running/NeedAction/Paused (guard внутри); сжатие ветки не мешает —
+        // сообщение переживёт свёртку истории и уйдёт в следующий тур.
         // После отправки инпут очищается и скрывается обратно в кнопку.
         if (SubAgent.TryAddInterject(text))
             HideInterjectInput();

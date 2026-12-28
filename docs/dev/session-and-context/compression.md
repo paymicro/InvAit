@@ -19,6 +19,14 @@ The collapse is **in place** (`CollapseMessages`): only the planned slice is rep
 object, every other message keeps its identity. A whole-list replacement used to orphan the live
 streaming message.
 
+**A message appended while the summary streams survives.** The plan addresses messages by REFERENCE,
+so an interject typed after the snapshot is not in the collapsed slice and stays in the history (the
+next run's rebuilt wire carries it, since a manual `/compress` has no turn of its own). That is what
+lets the chat accept a send during a manual `/compress` instead of refusing it — see
+[plaque.md](../message-window/plaque.md#a-message-typed-while-the-chat-is-busy). A `SetMessages`
+whole-list replacement dropped it, which is why the guard that refused sends during compression looks
+true until you read this paragraph.
+
 After a successful compression `TotalTokens` is re-armed from `EstimateContextTokens(messages, tools)`;
 without it the mid-run gate sees "still over the limit" at every turn boundary and re-summarises the
 already compressed history — one of the original bugs behind "compression fires constantly".

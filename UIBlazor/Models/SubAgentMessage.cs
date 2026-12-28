@@ -72,11 +72,11 @@ public class SubAgentMessage
     {
         _session = session;
 
-        // Reverse sync: context compression rewrites the session history directly via
-        // SetMessages (bypassing the Add/Remove/Set wrapper methods), so the UI-side
-        // _messages copy would go stale — the user would see the uncompressed history
-        // while the model receives the compressed one. Listen to the session event and
-        // update the local copy WITHOUT propagating back into the session (no recursion).
+        // Reverse sync: context compression rewrites the session history directly (SetMessages or
+        // the in-place CollapseMessages, bypassing the Add/Remove/Set wrapper methods), so the
+        // UI-side _messages copy would go stale — the user would see the uncompressed history
+        // while the model receives the compressed one. Listen to the session event and update the
+        // local copy WITHOUT propagating back into the session (no recursion).
         session.MessagesReplaced += OnSessionMessagesReplaced;
     }
 
@@ -127,14 +127,15 @@ public class SubAgentMessage
     /// immediately; the branch turn loop (<c>AfSubAgentOrchestrator.RunBranchAsync</c>) rebuilds
     /// its request from the session before every turn, so the next LLM call of the branch sees
     /// it — the turn after the current one runs even when the current turn was a plain text
-    /// answer that would otherwise have ended the branch.
-    /// Rejected when the branch is not running or is compressing (compression rewrites the
-    /// session history from a snapshot and would silently drop the interject).
+    /// answer that would otherwise have ended the branch. Accepted while the branch is compressing
+    /// too: the in-place collapse removes only the planned slice (reference match), so a message
+    /// appended after the snapshot survives and the next turn's rebuilt wire carries it — rejecting
+    /// it silently threw away what the user typed.
     /// </summary>
     /// <returns>True when the interject was accepted.</returns>
     public bool TryAddInterject(string text)
     {
-        if (Status is not (SubAgentStatus.Running or SubAgentStatus.NeedAction or SubAgentStatus.Paused) || IsCompressing)
+        if (Status is not (SubAgentStatus.Running or SubAgentStatus.NeedAction or SubAgentStatus.Paused))
             return false;
 
         var trimmed = text.Trim();
