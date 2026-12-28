@@ -257,6 +257,12 @@ public class McpClientRegistryIntegrationTests
         }
     }
 
+    /// <summary>
+    /// Validation happens BEFORE any launch, so this test must stay asset-free: it runs in the
+    /// unit-only gate step where nothing is spawned and no test asset is guaranteed to be built.
+    /// Resolving <c>GetEchoServerExePath()</c> here coupled a pure argument check to a built exe
+    /// (and to the platform's apphost suffix), which is how the ubuntu gate went red.
+    /// </summary>
     [Fact]
     public async Task CallTool_MissingToolName_ThrowsArgumentException()
     {
@@ -267,7 +273,7 @@ public class McpClientRegistryIntegrationTests
                 new McpCallToolParams
                 {
                     ServerId = "s",
-                    Command = GetEchoServerExePath(),
+                    Command = "placeholder-never-spawned",
                     ToolName = "",
                 }, CancellationToken.None));
         }

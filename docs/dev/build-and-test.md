@@ -114,7 +114,17 @@ and `SkipIfDisabled()` skips the calling test.
 | `HttpClientTransportTests` | yes | the ASP.NET Core HTTP echo server |
 | `ProcessExecutorTests` | **no** | real shells, deliberately |
 
-Those three files are the only callers of `SkipIfDisabled`. `ProcessExecutorTests` runs under
+Those three files are the only callers of `SkipIfDisabled`. The tests inside them that DON'T call
+it are pure argument validation (empty `serverId`, missing command/url, missing `toolName`) and must
+stay asset-free: they run in the unit-only step, so building their request must never resolve
+`TestAssetLocator`. `TestAssetLocator.ApphostFileNames` resolves the platform apphost suffix (no
+`.exe` on Unix) as a pure function with the platform as a parameter, and
+`TestAssetLocator.FindNewestOutput` discovers the framework folder instead of naming it — NEITHER
+side of `bin/{configuration}/` is hardcoded any more (the assets build `net11.0`, `McpHost` builds
+`net10.0`, and a pin on either rots the day that project retargets). Both rules are pinned by
+`TestAssetLocatorTests`, which runs in the unit-only step on a temp tree, so the platform half of
+the locator is exercised on Windows instead of only by CI — a rule only the ubuntu step can run is
+a rule nobody checks before pushing. `ProcessExecutorTests` runs under
 `INVAIT_SKIP_INTEGRATION=1` too, on purpose: killing a process tree and draining a full pipe are
 what it exists to prove, so skipping it would leave the kill path untested. Tool timeouts in these
 files are capped at 30 s on purpose — the production MCP default of 600 s

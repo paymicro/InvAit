@@ -9,58 +9,73 @@ internal static class TestAssetLocator
 {
     public static string GetAssetExePath(string assetProjectDirName, string exeName)
     {
-        var path = FindAssetOutput(assetProjectDirName, exeName);
+        var binDir = Path.Combine(FindTestsRoot().FullName, "TestAssets", assetProjectDirName, "bin", GetConfiguration());
+        var fileNames = ApphostFileNames(exeName, OperatingSystem.IsWindows());
 
-        // На Unix apphost собирается без расширения .exe. Проверяем его ПЕРВЫМ и независимо от
-        // наличия .exe: в общей папке (WSL /mnt, примонтированный кэш, смешанная сборка под
-        // Windows и Linux) рядом могут лежать оба файла. Если выбрать .exe, WSL запустит
-        // Windows-бинарник через interop и упадёт с UtilAcceptVsock / exited early.
-        if (!OperatingSystem.IsWindows())
-        {
-            var nativeApphost = Path.ChangeExtension(path, null);
-            if (File.Exists(nativeApphost))
-            {
-                return nativeApphost;
-            }
-        }
-
-        return path;
+        return FindNewestOutput(binDir, fileNames)
+            ?? throw new FileNotFoundException(
+                $"Test asset '{string.Join("' or '", fileNames)}' was not built under '{binDir}'. Build the asset project first.");
     }
 
     public static string GetHostDllPath()
-        => GetProjectOutputPath(Path.Combine("..", "McpHost", "bin", GetConfiguration(), "net10.0", "InvAit.McpHost.dll"));
+    {
+        var binDir = Path.GetFullPath(Path.Combine(FindTestsRoot().FullName, "..", "McpHost", "bin", GetConfiguration()));
+
+        return FindNewestOutput(binDir, ["InvAit.McpHost.dll"])
+            ?? throw new FileNotFoundException(
+                $"McpHost was not built under '{binDir}'. Build McpHost/McpHost.csproj first.");
+    }
 
     /// <summary>
-    /// Finds the asset executable under <c>bin/{configuration}/{tfm}/</c> WITHOUT hardcoding the
-    /// target framework. That hardcoding went stale once the asset projects moved from net10.0 to
-    /// net11.0: the old binary stayed in the net10.0 folder, the locator kept pointing at it, and
-    /// the integration suite tested a stale server without noticing. The TFM folder is discovered
-    /// instead, newest first.
+    /// The file names an asset apphost may have inside ONE framework folder, in priority order.
+    /// <para>
+    /// On Unix the apphost is built WITHOUT the <c>.exe</c> suffix, so a lookup that filters on the
+    /// literal Windows name finds nothing and reports the whole asset as "not built" - which is
+    /// exactly how the ubuntu gate failed while the Windows dev box stayed green. The suffix is
+    /// therefore resolved HERE, before any directory scan, instead of being repaired after one.
+    /// </para>
+    /// <para>
+    /// The extensionless name wins on Unix even when a <c>.exe</c> lies next to it: in a shared
+    /// folder (WSL /mnt, a mounted cache, a mixed Windows+Linux build) both exist, and picking the
+    /// <c>.exe</c> makes WSL run a Windows binary through interop, failing with UtilAcceptVsock /
+    /// exited early. Platform is a PARAMETER so the Unix half is exercised on Windows too - the
+    /// same seam <see cref="MockPaths.For"/> uses, because a rule only CI can run is a rule nobody
+    /// can check before pushing.
+    /// </para>
     /// </summary>
-    private static string FindAssetOutput(string assetProjectDirName, string exeName)
+    internal static IReadOnlyList<string> ApphostFileNames(string exeName, bool isWindows)
     {
-        var binDir = Path.Combine(FindTestsRoot().FullName, "TestAssets", assetProjectDirName, "bin", GetConfiguration());
+        if (isWindows || string.IsNullOrEmpty(Path.GetExtension(exeName)))
+            return [exeName];
 
-        if (Directory.Exists(binDir))
-        {
-            var candidates = Directory.GetDirectories(binDir)
-                .OrderByDescending(Directory.GetLastWriteTimeUtc)
-                .Select(dir => Path.Combine(dir, exeName))
-                .Where(File.Exists)
-                .ToList();
-
-            if (candidates.Count > 0)
-                return candidates[0];
-        }
-
-        throw new FileNotFoundException(
-            $"Test asset '{exeName}' was not built under '{binDir}'. Build the asset project first.");
+        return [Path.ChangeExtension(exeName, null), exeName];
     }
 
-    private static string GetProjectOutputPath(string relativePath)
+    /// <summary>
+    /// Finds one of <paramref name="fileNames"/> under <c>bin/{configuration}/{tfm}/</c> WITHOUT
+    /// hardcoding the target framework, newest file first.
+    /// <para>
+    /// The hardcoding went stale twice: the asset projects moved from net10.0 to net11.0 and the old
+    /// binary stayed behind, so the locator kept pointing at a stale server without noticing. The TFM
+    /// folder is discovered instead - and the same search serves the host DLL, whose <c>net10.0</c> was
+    /// hardcoded for the same reason and would rot the same way the day McpHost retargets.
+    /// </para>
+    /// </summary>
+    internal static string? FindNewestOutput(string binDir, IReadOnlyList<string> fileNames)
     {
-        return Path.GetFullPath(Path.Combine(FindTestsRoot().FullName, relativePath));
+        if (!Directory.Exists(binDir))
+            return null;
+
+        return Directory.GetDirectories(binDir)
+            .Select(dir => ResolveInDirectory(dir, fileNames))
+            .Where(path => path != null)
+            .OrderByDescending(path => File.GetLastWriteTimeUtc(path!))
+            .FirstOrDefault();
     }
+
+    /// <summary>First existing name inside one framework folder - the priority order is the caller's.</summary>
+    private static string? ResolveInDirectory(string tfmDir, IReadOnlyList<string> fileNames)
+        => fileNames.Select(name => Path.Combine(tfmDir, name)).FirstOrDefault(File.Exists);
 
     private static string GetConfiguration()
     {
