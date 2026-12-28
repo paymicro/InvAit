@@ -12,6 +12,14 @@ public sealed class CompletionsResult
     public string? Error { get; set; }
     public UsageInfo? Usage { get; set; }
     public string? FinishReason { get; set; }
+
+    /// <summary>
+    /// True when the turn ended on the output token limit (<c>finish_reason: "length"</c>): the
+    /// answer is a PREFIX of what the model meant to say, not an answer. One predicate for both
+    /// loops - the branch retries such a turn, the main agent raises its toast.
+    /// </summary>
+    public bool IsTruncatedByLength => FinishReason?.Equals("length", StringComparison.OrdinalIgnoreCase) == true;
+
     public List<ToolCall>? AccumulatedToolCalls { get; set; }
 
     /// <summary>

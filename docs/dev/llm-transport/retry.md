@@ -7,9 +7,10 @@ Two implementations, same numbers:
 | `AiChat.HandleErrorAsync` (main agent, one turn) | `CommonOptions.MaxRetries`, default **10** | `RetryHandler.GetRetryDelay(attempt, statusCode)`: 2, 5, 10, then 20 s — or, on a **429**, 60 s × attempt with a 300 s ceiling |
 | `AfSubAgentOrchestrator.RunBranchTurnAsync` (one branch, whole run) | same setting | same |
 
-The status picks the schedule, so it must reach the handler: `HandleErrorAsync` passes `(ex as LlmApiException)?.StatusCode`, `TrySpendRetryAttemptAsync` passes `(failure as LlmApiException)?.StatusCode`; an empty turn has none and keeps the short table. `IRetryHandler.GetRetryDelay` takes it as an OPTIONAL parameter, `null` meaning what it meant before.
+The status picks the schedule, so it must reach the handler: `HandleErrorAsync` passes `(ex as LlmApiException)?.StatusCode`, `TrySpendRetryAttemptAsync` passes `(failure as LlmApiException)?.StatusCode`; an attempt that ended without an exception (an empty turn, a truncated one) has none and keeps the short table. `IRetryHandler.GetRetryDelay` takes it as an OPTIONAL parameter, `null` meaning what it meant before.
 
-An EMPTY turn spends the same budget — [below](#an-empty-turn-is-retried-too). The branch budget belongs to the **run**: N retries per turn would multiply the LLM calls and the tokens charged against `MaxTokensPerSubAgent`.
+An EMPTY turn and a TRUNCATED one spend the same budget — [below](#an-empty-turn-is-retried-too) and
+[below](#a-truncated-turn-is-retried-too). The branch budget belongs to the **run**: N retries per turn would multiply the LLM calls and the tokens charged against `MaxTokensPerSubAgent`.
 
 ### What is retried
 
@@ -62,6 +63,37 @@ It is a NOTE too: a diagnostic written into the last bubble would be an ordinary
 | Branch | `(Sub-agent returned an empty response.)` + `(No output after N attempt(s).)` | `ResultText` / `run.NoteText`, i.e. text for the parent agent, not for the branch wire |
 
 The branch ends `Completed`, not `Failed`.
+
+### A truncated turn is retried too
+
+A third failure shape carries no exception and no silence: the provider stops on the output token
+limit (`finish_reason: "length"`, `ChatFinishReason.Length` from both transports). The turn HAS
+payload — a prefix of the answer — so `HasPayload` called it an answer, the loop saw no tool calls,
+broke out, and the parent received half a sentence as the deliverable with the retry budget untouched.
+
+| Loop | Behaviour |
+|------|-----------|
+| `AfSubAgentOrchestrator.RunBranchTurnAsync` | the cut turn is an ATTEMPT on the same run-level budget; the prefix is DISCARDED before the retry; when the budget is gone the deciding turn keeps its text plus a `(Answer cut off by the output token limit after N attempt(s).)` note — or, with no text at all, is taken back and reported as `(No output after N attempt(s).)` |
+| `AiChat.RunSingleTurnAsync` | **unchanged**: the partial answer stays and `NotifyIfNeeded` raises the `ErrorFinishByLength` toast — the user sees the cut and can raise `MaxTokens` |
+
+Three properties are load-bearing:
+
+- **The prefix is not context.** A retried cut turn is removed like an empty one: the model would read a
+  sentence that stops mid-word as its own last utterance and continue from it.
+- **The deciding turn keeps its text.** Unlike an empty attempt there IS work to hand over, and the
+  note is what says it is incomplete — the text itself cannot. The wording follows the TEXT, not
+  `HasPayload`: reasoning counts as payload but is never replayed, so a model that burned the
+  completion budget on thinking has nothing to hand over and gets the empty wording.
+- **Its tool calls are dropped.** The arguments were cut mid-JSON, so executing them runs a
+  half-written call, and `assistant(tool_calls)` without matching results is a hard API 400.
+
+Repeating the identical request usually truncates again, so the budget is spent on a certain failure:
+this is the same asymmetry as silence ([above](#there-is-no-retryability-signal-for-silence)) and
+belongs with the per-class budgets in [Remaining work](#remaining-work).
+
+The run ENDS on the deciding turn: the budget is spent, so the loop must not buy another turn for
+that answer — a stall reminder or an interject would issue a call past the budget, with the prefix
+still in the history.
 
 ### The status must survive the wrappers
 

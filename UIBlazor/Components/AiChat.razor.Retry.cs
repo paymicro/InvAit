@@ -37,7 +37,7 @@ public partial class AiChat : RadzenComponent
 
     private void NotifyIfNeeded(CompletionsResult result)
     {
-        if (result.FinishReason?.Equals("length", StringComparison.OrdinalIgnoreCase) == true)
+        if (result.IsTruncatedByLength)
         {
             NotificationService.NotifyError(UiErrorLogger, SharedResource.ErrorFinishByLength, null, "Completions", duration: 30_000);
         }

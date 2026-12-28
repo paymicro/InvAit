@@ -278,6 +278,34 @@ internal static class Turns
         => (index, _) => index < empties ? Script(content: null) : Script(content: content);
 
     /// <summary>
+    /// A turn cut off by the output token limit: it carries text AND <c>finish_reason: "length"</c>,
+    /// the shape a provider produces when the answer runs past <c>max_completion_tokens</c>. The
+    /// text is a PREFIX of the answer, not an answer.
+    /// </summary>
+    public static Func<int, CompletionsResult, IAsyncEnumerable<ChatDelta>> Truncated(
+        string content = "half an ans")
+        => (_, capture) => Script(content: content, finishReason: "length", capture: capture);
+
+    /// <summary>
+    /// The first <paramref name="truncations"/> turns are cut off by the output token limit, then
+    /// the model answers normally.
+    /// </summary>
+    public static Func<int, CompletionsResult, IAsyncEnumerable<ChatDelta>> TruncatedFirst(
+        int truncations,
+        string content = "sub-agent answer")
+        => (index, capture) => index < truncations
+            ? Script(content: "half an ans", finishReason: "length", capture: capture)
+            : Script(content: content);
+
+    /// <summary>
+    /// A turn cut off by the output token limit that ALSO carries tool calls: their arguments were
+    /// truncated mid-JSON, so the calls must never be executed.
+    /// </summary>
+    public static Func<int, CompletionsResult, IAsyncEnumerable<ChatDelta>> TruncatedWithToolCalls(
+        params ToolCall[] calls)
+        => (_, capture) => ScriptWithCalls(calls, capture, finishReason: "length");
+
+    /// <summary>
     /// Every turn carries reasoning and no text — the shape of a model that thinks and then stops.
     /// It is a legitimate answer for the retry rule (reasoning is payload), so the branch must not
     /// spend its budget on it.
@@ -290,7 +318,9 @@ internal static class Turns
         string? content,
         string? reasoning = null,
         Func<Task>? after = null,
-        Func<Task>? before = null)
+        Func<Task>? before = null,
+        string? finishReason = null,
+        CompletionsResult? capture = null)
     {
         await Task.Yield();
 
@@ -313,17 +343,30 @@ internal static class Turns
         {
             yield return new ChatDelta { Content = content };
         }
+
+        // The finish reason is written the way AfDeltaMapper writes it: into the capture, AFTER
+        // the payload, because the real mapper sees it on the closing chunk.
+        if (finishReason is not null && capture is not null)
+        {
+            capture.FinishReason = finishReason;
+        }
     }
 
     private static async IAsyncEnumerable<ChatDelta> ScriptWithCalls(
         ToolCall[] calls,
-        CompletionsResult capture)
+        CompletionsResult capture,
+        string? finishReason = null)
     {
         await Task.Yield();
 
         // Mirrors AfDeltaMapper: the capture owns the accumulated list, the delta references it.
         capture.AccumulatedToolCalls = [.. calls];
         yield return new ChatDelta { ToolCalls = capture.AccumulatedToolCalls };
+
+        if (finishReason is not null)
+        {
+            capture.FinishReason = finishReason;
+        }
     }
 
     /// <summary>

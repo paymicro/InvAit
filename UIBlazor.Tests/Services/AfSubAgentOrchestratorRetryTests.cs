@@ -409,6 +409,174 @@ public class AfSubAgentOrchestratorRetryTests
         Assert.Contains("sub-agent answer", result.Result);
     }
 
+    // ------------------------------------------------------------------------------------
+    // A turn cut off by the output token limit (finish_reason: "length")
+    // ------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// A turn cut off by the output token limit is an ATTEMPT, not an answer: its text is a PREFIX
+    /// of what the model meant to say. Before this the branch accepted it - the loop saw no tool
+    /// calls, broke out, and the parent received half a sentence as the deliverable, with the retry
+    /// budget untouched.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_TruncatedTurn_RetriedAndBranchSucceeds()
+    {
+        using var chatService = ScriptedChatService.Create(Turns.TruncatedFirst(truncations: 1));
+        var orchestrator = CreateOrchestrator(chatService.Service);
+        var toolCall = CreateToolCall();
+
+        var result = await orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
+
+        // The truncated turn plus the answering one: the cut spent one attempt of the budget.
+        Assert.Equal(2, chatService.Calls);
+        _retryHandler.Verify(r => r.GetRetryDelay(1, It.IsAny<int?>()), Times.Once);
+        _retryHandler.Verify(
+            r => r.WaitForRetryAsync(It.IsAny<int>(), It.IsAny<Action<int>>(), It.IsAny<CancellationToken>()),
+            Times.Once);
+
+        var branch = Assert.Single(toolCall.SubAgents!);
+        Assert.Equal(SubAgentStatus.Completed, branch.Status);
+        Assert.True(result.Success);
+        Assert.Contains("sub-agent answer", result.Result);
+
+        // The prefix must not ride into the next request: the model would read a cut sentence as
+        // its own last utterance and continue from it.
+        Assert.DoesNotContain("half an ans", result.Result);
+        Assert.DoesNotContain(branch.GetMessages(),
+            m => m.Role == ChatMessageRole.Assistant && (m.Content ?? string.Empty).Contains("half an ans"));
+
+        // The badge is disarmed after the wait.
+        Assert.False(branch.IsRetrying);
+        Assert.Equal(0, branch.RetryCountdown);
+    }
+
+    /// <summary>
+    /// An endlessly truncated model must not retry forever: the cut shares the RUN budget. The
+    /// deciding attempt KEEPS its text - it is the only work the branch produced - and a note tells
+    /// the parent the sentence stops mid-word, which the text itself cannot say.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_TruncatedEveryTurn_BudgetSpent_BranchReportsPartialAnswerWithNote()
+    {
+        using var chatService = ScriptedChatService.Create(Turns.Truncated());
+        var orchestrator = CreateOrchestrator(chatService.Service);
+        var toolCall = CreateToolCall();
+
+        var result = await orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
+
+        // MaxRetries = 3 means three CALLS: the last allowed attempt reports the outcome.
+        Assert.Equal(3, chatService.Calls);
+        _retryHandler.Verify(r => r.GetRetryDelay(1, It.IsAny<int?>()), Times.Once);
+        _retryHandler.Verify(r => r.GetRetryDelay(2, It.IsAny<int?>()), Times.Once);
+        _retryHandler.Verify(r => r.GetRetryDelay(3, It.IsAny<int?>()), Times.Never);
+
+        var branch = Assert.Single(toolCall.SubAgents!);
+        Assert.Equal(SubAgentStatus.Completed, branch.Status);
+        Assert.Contains("half an ans", result.Result);
+        Assert.Contains("(Answer cut off by the output token limit after 3 attempt(s).)", result.Result);
+        Assert.False(branch.IsRetrying);
+    }
+
+    /// <summary>
+    /// A truncated turn can carry tool calls whose arguments were cut mid-JSON. Executing them would
+    /// run a half-written call, and leaving <c>assistant(tool_calls)</c> without matching results in
+    /// the wire is a hard API 400 - so the calls go with the attempt.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_TruncatedTurnWithToolCalls_CallsAreDroppedNotExecuted()
+    {
+        using var chatService = ScriptedChatService.Create(Turns.TruncatedWithToolCalls(new ToolCall
+        {
+            Id = "tc-truncated",
+            Function = new ToolCallFunction { Name = BuiltInToolEnum.ReadFiles, Arguments = "{\"filePath\":\"a" }
+        }));
+        var orchestrator = CreateOrchestrator(chatService.Service);
+        var toolCall = CreateToolCall();
+
+        var result = await orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
+
+        // Every attempt was truncated, so the budget is spent and the branch ends on the cut turn.
+        Assert.Equal(3, chatService.Calls);
+
+        var branch = Assert.Single(toolCall.SubAgents!);
+        Assert.Equal(SubAgentStatus.Completed, branch.Status);
+        Assert.Equal(0, branch.ToolCallsUsed);
+
+        // No half-written call survives on the message the branch reports.
+        Assert.DoesNotContain(branch.GetMessages(), m => m.ToolCalls is { Count: > 0 });
+
+        // Nothing was cut off: the model produced no answer at all, so the EMPTY wording is the one
+        // that describes the run - "cut off" would claim a sentence that never existed.
+        Assert.Contains("(No output after 3 attempt(s).)", result.Result);
+        Assert.DoesNotContain("cut off", result.Result);
+    }
+
+    /// <summary>
+    /// Cancelled while waiting out the backoff of a truncated attempt: the prefix must be taken back
+    /// explicitly. The OCE handler only discards a turn WITHOUT payload, and a truncated turn has
+    /// one - so without the catch around the attempt the branch reported a cut sentence as its last
+    /// response, which is the original bug resurfacing on the cancel path.
+    /// </summary>
+    [Fact(Timeout = 30000)]
+    public async Task ExecuteAsync_CancelledDuringTruncatedBackoff_PrefixIsTakenBack()
+    {
+        var toolCall = CreateToolCall();
+
+        // The real handler throws OCE when the branch token fires during the countdown.
+        _retryHandler
+            .Setup(r => r.WaitForRetryAsync(It.IsAny<int>(), It.IsAny<Action<int>>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                toolCall.SubAgents![0].Cancel();
+                throw new OperationCanceledException();
+            });
+
+        using var chatService = ScriptedChatService.Create(Turns.Truncated());
+        var orchestrator = CreateOrchestrator(chatService.Service);
+
+        var result = await orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
+
+        var branch = Assert.Single(toolCall.SubAgents!);
+        Assert.Equal(SubAgentStatus.Cancelled, branch.Status);
+
+        // The prefix is not an answer: it must not survive as the branch's last response.
+        Assert.DoesNotContain("half an ans", result.Result);
+        Assert.DoesNotContain(branch.GetMessages(),
+            m => m.Role == ChatMessageRole.Assistant && (m.Content ?? string.Empty).Contains("half an ans"));
+    }
+
+    /// <summary>
+    /// The run ENDS on the deciding truncated turn. The retry budget is spent, so the loop must not
+    /// buy another turn for that answer: a stall reminder (a truncated answer is often shorter than
+    /// <c>MinAnswerChars</c> - a reasoning model that burned the completion budget on thinking emits
+    /// a few characters of text) would issue a call past the budget with the prefix still in the
+    /// history.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_TruncatedShortAnswer_BudgetSpent_DoesNotBuyAnotherTurn()
+    {
+        // "ok" is 2 characters: far below the default MinAnswerChars of 10, so the stall rule would
+        // have reminded the branch and continued.
+        using var chatService = ScriptedChatService.Create(Turns.Truncated("ok"));
+        var orchestrator = CreateOrchestrator(chatService.Service);
+        var toolCall = CreateToolCall();
+
+        var result = await orchestrator.ExecuteAsync(Args, toolCall, TestContext.Current.CancellationToken);
+
+        // MaxRetries = 3 means three CALLS - no fourth turn for the reminder.
+        Assert.Equal(3, chatService.Calls);
+
+        var branch = Assert.Single(toolCall.SubAgents!);
+        Assert.Equal(SubAgentStatus.Completed, branch.Status);
+        Assert.Contains("ok", result.Result);
+        Assert.Contains("(Answer cut off by the output token limit after 3 attempt(s).)", result.Result);
+
+        // No reminder was appended: the run ended on the deciding turn.
+        Assert.DoesNotContain(branch.GetMessages(),
+            m => m.Role == ChatMessageRole.User && (m.Content ?? string.Empty).Contains("stuck in a loop"));
+    }
+
     /// <summary>
     /// A turn that runs <paramref name="before"/> and then fails the way the real transport fails
     /// (an <see cref="LlmApiException"/>, the only retryable shape). An async iterator, so the

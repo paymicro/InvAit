@@ -1,18 +1,16 @@
 namespace UIBlazor.Services.AgentFramework;
 
 /// <summary>
-/// Sub-agents run as parallel branches (Task.WhenAll fan-out).
-/// One delegate_task call carries a list of tasks; each task becomes a branch that runs the
-/// SAME turn loop as the main agent (one LLM call per turn through
-/// <see cref="IChatService.GetTurnCompletionsAsync"/>, tools executed between the turns), all
-/// branches run concurrently and the call returns only after every branch has finished. Nested delegation (recursion)
-/// works the same way: a branch's toolset includes delegate_task when depth &lt; MaxSubAgentDepth,
-/// and the nested call builds its own fan-out inside the branch's tool execution.
-/// Streaming/approvals per branch are routed into its own <see cref="SubAgentMessage"/>
-/// and isolated <see cref="IToolCallHandler"/>, so the UI flow (SubAgentView, approval
-/// toolbar, PendingToolCallId notifications) stays identical to the legacy executor.
+/// Sub-agents run as parallel branches (Task.WhenAll fan-out): one delegate_task call carries a
+/// list of tasks, each becomes a branch running the SAME turn loop as the main agent (one LLM
+/// call per turn through <see cref="IChatService.GetTurnCompletionsAsync"/>, tools executed
+/// between the turns) and the call returns only after every branch finished. Nesting works the
+/// same way: a branch's toolset includes delegate_task while depth &lt; MaxSubAgentDepth.
+/// Streaming and approvals per branch are routed into its own <see cref="SubAgentMessage"/> and
+/// isolated <see cref="IToolCallHandler"/>, so the UI flow (SubAgentView, approval toolbar,
+/// PendingToolCallId notifications) stays identical to the legacy executor.
 /// </summary>
-public sealed class AfSubAgentOrchestrator(
+public sealed partial class AfSubAgentOrchestrator(
     IProfileManager profileManager,
     ISystemPromptBuilder systemPromptBuilder,
     IToolManager toolManager,
@@ -31,6 +29,9 @@ public sealed class AfSubAgentOrchestrator(
     /// it a model that keeps answering "OK" would be reminded forever.
     /// </summary>
     private const int MaxStallNudges = 2;
+
+    /// <summary>Log wording for an attempt that ended on the output token limit.</summary>
+    private const string TruncatedAttemptReason = "was cut off by the output token limit";
 
     /// <summary>Only mode switching may never be delegated to sub-agents; delegate_task itself
     /// is excluded from GetEnabledTools output and replaced by the depth-aware tool below.</summary>
@@ -121,18 +122,9 @@ public sealed class AfSubAgentOrchestrator(
     }
 
     /// <summary>
-    /// Aggregates the finished batch: finalizes every branch state and composes the unified
-    /// text for the model. A single task returns its answer verbatim; several tasks get a
-    /// light per-task header so the model can map each answer to its task.
-    /// <para>
-    /// A batch is a PARTIAL success: some branches may fail while the others produce real work.
-    /// <see cref="VsToolResult.Success"/> never crosses the wire (<c>BuildWire</c> sends the
-    /// content only), so whatever the parent must know has to be in the text - including WHICH
-    /// branches failed. The report used to be one sentence in <c>ErrorMessage</c>, and
-    /// <c>ToolResult.Convert</c> preferred that sentence on failure, so a partly failed batch
-    /// reached the parent as "One or more delegated task(s) failed." and every successful
-    /// branch's answer died with it.
-    /// </para>
+    /// Aggregates the finished batch: finalizes every branch state and composes the unified text
+    /// for the model. A batch is a PARTIAL success, and <see cref="VsToolResult.Success"/> never
+    /// crosses the wire - so WHICH branches failed has to be in the text.
     /// </summary>
     private VsToolResult ComposeResult(SubAgentTicket[] tickets)
     {
@@ -170,10 +162,10 @@ public sealed class AfSubAgentOrchestrator(
 
         var resultText = sb.ToString();
 
-        // The summary goes LAST on purpose: ToolResult.TruncateContent keeps the TAIL of an oversized
-        // result and drops the beginning, so a head line is the first thing a big batch loses -
-        // together with the early tasks' blocks. Each block already names its own failure, so the
-        // summary is a convenience, and it is one that survives the cut.
+        // The summary goes LAST: ToolResult.TruncateContent keeps the TAIL of an oversized result,
+        // so a head line would be the first thing a big batch loses. Each block already names its
+        // own failure, so the summary is a convenience - one that survives the cut.
+        // See docs/dev/agent-turn-loop/parent-reads-back.md.
         if (failedTasks.Count > 0 && tickets.Length > 1)
             resultText += Environment.NewLine + FailedTasksSummary(failedTasks, tickets.Length);
 
@@ -186,10 +178,7 @@ public sealed class AfSubAgentOrchestrator(
         };
     }
 
-    /// <summary>
-    /// Names the failed branches in the order they were requested. The reasons live in each task's
-    /// own block, so this line only answers "which ones".
-    /// </summary>
+    /// <summary>Names the failed branches; the reasons live in each task's own block.</summary>
     private static string FailedTasksSummary(List<int> taskNumbers, int total)
         => $"{taskNumbers.Count} of {total} delegated task(s) failed (Task {string.Join(", ", taskNumbers)}).";
 
@@ -217,8 +206,7 @@ public sealed class AfSubAgentOrchestrator(
 
     /// <summary>
     /// Text of a batch that was stopped early: one block per branch that got as far as producing
-    /// text, then the notice that the batch was cut short. A branch that produced nothing
-    /// contributes nothing - the report is about the work that exists.
+    /// text, then the notice that the batch was cut short.
     /// </summary>
     private static string ComposeAnsweredBlocks(SubAgentTicket[] answered, int total)
     {
@@ -301,21 +289,11 @@ public sealed class AfSubAgentOrchestrator(
         "The tool call was not executed (run interrupted before the result was produced).";
 
     /// <summary>
-    /// One branch run: the SAME turn protocol as the main agent (<c>AiChat.RunTurnsAsync</c>)
-    /// with an isolated handler/session.
-    /// <para>
-    /// Each iteration performs exactly ONE LLM call through
-    /// <see cref="IChatService.GetTurnCompletionsAsync"/> (no hidden tool loop behind it) and
-    /// executes the tool calls of that turn in between. The request history is rebuilt from the
-    /// branch session at the start of EVERY turn, so compression, edits, deletions, interjects
-    /// and mode-dependent tool sets applied between turns reach the branch model without any
-    /// extra sync plumbing.
-    /// </para>
-    /// <para>
-    /// Deltas stream into the branch's <see cref="SubAgentMessage"/> (one VisualChatMessage per
-    /// assistant turn, added eagerly before the first token). The resulting text lands on the
-    /// ticket for <see cref="ComposeResult"/>.
-    /// </para>
+    /// One branch run: the SAME turn protocol as the main agent (<c>AiChat.RunTurnsAsync</c>) with an
+    /// isolated handler/session - one LLM call per iteration (no hidden tool loop behind it), tools
+    /// between the calls, the request rebuilt from the branch session every turn. Deltas stream into
+    /// the branch's <see cref="SubAgentMessage"/>; the resulting text lands on the ticket for
+    /// <see cref="ComposeResult"/>.
     /// </summary>
     private async Task RunBranchAsync(SubAgentTicket ticket, CancellationToken cancellationToken)
     {
@@ -401,16 +379,12 @@ public sealed class AfSubAgentOrchestrator(
                 // progress immediately; cancellation (user / time limit) unwinds here too.
                 await subAgent.WaitIfPausedAsync(runToken).ConfigureAwait(false);
 
-                // Iteration cap and token budget are the two limits that can PREVENT work, so both
-                // are checked at the loop head - the one place every path returns to, including the
-                // interject `continue` that never sees a tool batch. The cap turn's calls were
-                // already EXECUTED (their results belong in the history) before the loop came back
-                // here, so nothing is dropped. iteration is 0-based and IterationsUsed is bumped
-                // after a turn, so a stopped run never reports more turns than the limit allows.
-                //
-                // The cap is checked BEFORE the compression gate on purpose: a run that is about to
-                // stop must not pay for a summarization call no turn will use, nor rewrite the
-                // history of a branch the user is about to read as "stopped".
+                // Both limits that can PREVENT work are checked at the loop head - the one place
+                // every path returns to, including the interject `continue`. The cap is checked
+                // BEFORE the compression gate: a run about to stop must not pay for a
+                // summarization call no turn will use. `iteration` is 0-based and IterationsUsed is
+                // bumped AFTER a turn, so a stopped run never reports more turns than the limit
+                // allows.
                 if (iteration >= branch.IterationLimit)
                 {
                     subAgent.StopReason = SubAgentStopReason.IterationLimit;
@@ -424,17 +398,13 @@ public sealed class AfSubAgentOrchestrator(
                 // compacts its own session instead of growing until the provider rejects it.
                 await CompressBranchIfNeededAsync(branch).ConfigureAwait(false);
 
-                // Token budget (MaxTokensPerSubAgent) is a REAL stop condition, checked at the one
-                // place where it can prevent work: the turn boundary. AFTER compression on
-                // purpose - a branch that has just compacted its history is back under the budget
-                // and must keep going, while checking before it would kill the runs that fix
-                // themselves. A branch that crosses the budget on its LAST turn is not relabelled:
-                // the budget did not stop it, and "stopped at" would be a lie.
+                // Token budget (MaxTokensPerSubAgent): AFTER compression on purpose - a branch that
+                // has just compacted its history is back under the budget and must keep going.
                 if (subAgent.TokenBudget > 0 && session.TotalTokens > subAgent.TokenBudget)
                 {
                     subAgent.StopReason = SubAgentStopReason.TokenBudget;
-                    // The sentence and the badge read the model, which is otherwise synced only at
-                    // the END of a turn: a run stopped right after compression would report the
+                    // The sentence and the badge read the model, otherwise synced only at the END
+                    // of a turn: a run stopped right after compression would report the
                     // pre-compression figure for a session that has already shrunk.
                     subAgent.TotalTokens = session.TotalTokens;
                     logger.LogWarning("Sub-agent branch {Index} stopped at its token budget ({Used} / {Budget}).",
@@ -442,9 +412,8 @@ public sealed class AfSubAgentOrchestrator(
                     break;
                 }
 
-                // Interject baseline for THIS turn: message identity (Revision as a cheap
-                // gate), never a numeric index - compression rewrites the history and shifts
-                // every position, an index would re-read old turns or miss the new one.
+                // Interject baseline: message identity, never a numeric index - compression
+                // rewrites the history and shifts every position.
                 var revisionBeforeTurn = session.Revision;
                 var userIdsBeforeTurn = UserMessageIds(session);
 
@@ -464,16 +433,15 @@ public sealed class AfSubAgentOrchestrator(
                 {
                     // A plain text turn ends the run - unless the user wrote into the branch
                     // while it streamed: that message must be answered by another turn.
-                    if (!HasNewUserMessage(session, revisionBeforeTurn, userIdsBeforeTurn))
+                    if (branch.EndsRun || !HasNewUserMessage(session, revisionBeforeTurn, userIdsBeforeTurn))
                     {
-                        // ...or the answer is too short to be the deliverable the parent delegated
-                        // for: a model that looped inside its reasoning ends on a turn with no text
-                        // at all, and the parent used to receive "returned an empty response" for a
-                        // run that had spent its whole budget thinking. The reminder is a hidden user
-                        // message, so the next turn is an ordinary turn of the same loop - the
-                        // iteration cap, the token budget, the pause gate and the compression gate
-                        // all apply to it, and no retry budget is spent (a stall is not a failure).
-                        if (TryNudgeStalledAnswer(branch, turn))
+                        // ...or the answer is too short to be the deliverable: a stall buys
+                        // another TURN (a hidden user reminder), not another attempt - the iteration
+                        // cap, the token budget, the pause and compression gates all apply to it.
+                        //
+                        // NOT for a run the retry budget just ended (EndsRun): the reminder would
+                        // buy a call past the budget, with the truncated prefix still in the history.
+                        if (!branch.EndsRun && TryNudgeStalledAnswer(branch, turn))
                             continue;
 
                         break;
@@ -490,15 +458,13 @@ public sealed class AfSubAgentOrchestrator(
                     // a per-branch TIME LIMIT finishes gracefully with its own report.
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    // The batch swallows the OCE of the run token (it has to - the calls still need
-                    // their results), so a time limit that fires HERE never reaches the outer catch
-                    // below. Without this line the branch reported a plain completion and the whole
-                    // cut-short run was invisible: no stop reason, no sentence for the parent, no
-                    // stop block in the UI.
-                    //
-                    // Root cancellation is already gone (the rethrow above), and a per-branch Cancel
-                    // from the UI is a CANCELLATION, not a limit - its own flag tells them apart, so
-                    // the parent is never told "stopped at its time limit" for a button it pressed.
+                    // The batch swallows the OCE of the run token (the calls still need their
+                    // results), so a time limit firing HERE never reaches the outer catch: without
+                    // this line the branch reported a plain completion and the cut-short run was
+                    // invisible - no stop reason, no sentence for the parent, no stop block in the
+                    // UI. Root cancellation is already gone (the rethrow above), and a per-branch
+                    // Cancel from the UI is a CANCELLATION, not a limit - its own flag keeps the
+                    // parent from being told "stopped at its time limit" for a button it pressed.
                     if (!subAgent.IsCancelledByUser && branch.Token.IsCancellationRequested)
                     {
                         subAgent.StopReason = SubAgentStopReason.TimeLimit;
@@ -522,13 +488,8 @@ public sealed class AfSubAgentOrchestrator(
         catch (OperationCanceledException)
         {
             // Per-branch time limit fired mid-run: a graceful completion with a report for the
-            // parent agent (legacy parity). The reason is a StopReason, not a note glued in front
-            // of the answer: whatever the branch answered comes FIRST, the sentence that explains
-            // the cut is the trailer every limit shares (SubAgentStopReport).
-            //
-            // The stop is stamped BEFORE the sentence is composed, because the sentence reports
-            // MEASURED seconds: it must sample the same clock the UI reads afterwards, otherwise a
-            // second can pass between the two and the parent and the user disagree by one.
+            // parent agent. The stop is stamped BEFORE the sentence is composed, because the
+            // sentence reports MEASURED seconds and must sample the same clock the UI reads.
             if (!subAgent.IsCancelledByUser)
                 subAgent.StopReason = SubAgentStopReason.TimeLimit;
             subAgent.CompletedAt ??= DateTime.Now;
@@ -540,8 +501,7 @@ public sealed class AfSubAgentOrchestrator(
             logger.LogError(ex, "Sub-agent branch {Index} failed.", ticket.Index);
             ticket.ErrorMessage = ex.Message;
             // Whatever the branch produced before it died is the ONLY thing the parent can still
-            // use, so it travels with the reason (the time-limit path reports it the same way):
-            // a branch that worked for twenty turns and then hit a 404 used to lose all of it.
+            // use, so it travels with the reason.
             ticket.ResultText = $"(Sub-agent branch failed: {ex.Message})" +
                                  LastResponseSuffix(subAgent) + run?.NoteText;
         }
@@ -551,9 +511,7 @@ public sealed class AfSubAgentOrchestrator(
 
             // A turn may be abandoned mid-stream (cancellation, exhausted retries): close it,
             // otherwise it stays a frozen bubble in SubAgentView forever. A turn abandoned before
-            // its first payload is already gone - RunBranchTurnAsync removes it, because
-            // ProcessStreamAsync closes the message in its own finally and this loop could no
-            // longer tell an abandoned empty bubble from a finished one.
+            // its first payload is already gone - RunBranchTurnAsync removes it.
             foreach (var message in subAgent.GetMessages())
             {
                 if (!message.IsStreaming)
@@ -578,22 +536,14 @@ public sealed class AfSubAgentOrchestrator(
     }
 
     /// <summary>
-    /// Streams exactly ONE branch turn into its own message and returns that message.
-    /// <para>
-    /// The turn message is added EAGERLY, like the main agent's bubble: it is the only feedback
-    /// that the branch is working, and it hosts the wait-for-first-token badge. A provider can take
-    /// twenty seconds before its first byte, and until then a lazily added bubble left the branch
-    /// looking hung. The empty turn is still impossible to persist: a turn that ends without
-    /// payload is REMOVED again (see <c>Discard</c>), so neither the wire nor the screen keeps it.
-    /// </para>
-    /// <para>
-    /// Retries happen HERE, around one turn, and share the RUN-level counter: a branch may
-    /// burn its whole retry budget across turns, but never N retries per turn. Before a retry
-    /// the failed turn is dropped from the history BY ID, otherwise the partially streamed
-    /// answer would ride into the next request. A turn that arrives EMPTY (no text, no
-    /// reasoning, no tool calls) is a failed turn for the same purpose: it spends the same
-    /// budget, because a silent model is not the answer the parent delegated for.
-    /// </para>
+    /// Streams exactly ONE branch turn into its own message and returns that message. The turn
+    /// message is added EAGERLY (it hosts the wait-for-first-token badge) and a turn that ends
+    /// without payload is REMOVED again (<c>Discard</c>) - see
+    /// <c>docs/dev/session-and-context/empty-turns.md</c>. Retries happen HERE, around one turn, and
+    /// share the RUN-level counter: a branch may burn its whole budget across turns, never N
+    /// retries per turn. A turn that arrives EMPTY, or is cut off by the output token limit
+    /// (<c>finish_reason: "length"</c>), is an ATTEMPT, not an answer - see
+    /// <c>docs/dev/llm-transport/retry.md</c>.
     /// </summary>
     private async Task<VisualChatMessage> RunBranchTurnAsync(BranchRun run, CompletionsResult capture)
     {
@@ -601,14 +551,13 @@ public sealed class AfSubAgentOrchestrator(
         {
             var turn = VisualChatMessage.CreateStreaming();
 
-            // Eager, not on-first-token: the bubble carries the wait badge, and a branch that shows
-            // nothing until the provider's first byte looks hung for however long that takes.
+            // Eager, not on-first-token: the bubble carries the wait badge.
             run.SubAgent.AddMessage(turn);
             run.SubAgent.NotifyStateChanged();
 
-            // Drops the turn from the history: the session BY ID first (the mirror removal below
-            // then becomes a no-op for the session), then the UI copy. Reusing the object would
-            // duplicate its content; keeping it would poison the next request.
+            // Drops the turn from the history: the session BY ID first, then the UI copy.
+            // Reusing the object would duplicate its content; keeping it would poison the next
+            // request.
             void Discard() => DiscardTurn(run, turn);
 
             try
@@ -636,10 +585,70 @@ public sealed class AfSubAgentOrchestrator(
                 // ProcessStreamAsync closes the message and stamps the per-turn timings.
                 turn.Model ??= capture.Model;
 
+                if (capture.IsTruncatedByLength)
+                {
+                    // Cut off by the output token limit: the text is a PREFIX of what the model
+                    // meant to say, so the turn is an ATTEMPT, not an answer. The calls go with it -
+                    // their arguments were cut mid-JSON, and assistant(tool_calls) without matching
+                    // results in the wire is a hard API 400.
+                    DropTruncatedToolCalls(turn, capture);
+
+                    bool retry;
+                    try
+                    {
+                        retry = await TrySpendRetryAttemptAsync(run, failure: null, TruncatedAttemptReason)
+                            .ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // Cancelled while waiting out the backoff: the OCE handler below only takes
+                        // back a turn WITHOUT payload, and a truncated turn has one - so the prefix
+                        // is removed here.
+                        Discard();
+                        throw;
+                    }
+
+                    if (retry)
+                    {
+                        // The prefix must not ride into the next request: the model would read a
+                        // cut sentence as its own last utterance and continue from it.
+                        Discard();
+                        continue;
+                    }
+
+                    // Budget gone: the truncated turn is the DECIDING attempt and the only work the
+                    // branch produced, so it stays - unless it carries no TEXT, in which case it is
+                    // taken back like an empty attempt. The wording follows the TEXT, not
+                    // HasPayload: reasoning is never replayed, so a model that burned the budget on
+                    // thinking has no answer to hand over.
+                    if (string.IsNullOrWhiteSpace(turn.Content))
+                    {
+                        Discard();
+                        run.AddNote($"(No output after {run.RetriesUsed} attempt(s).)");
+                    }
+                    else
+                    {
+                        turn.IsShouldRender = true;
+                        run.SubAgent.NotifyStateChanged();
+                        // The cut is invisible in the text itself: without the note the parent reads
+                        // a sentence that stops mid-word as the answer.
+                        run.AddNote($"(Answer cut off by the output token limit after {run.RetriesUsed} attempt(s).)");
+                    }
+
+                    logger.LogWarning(
+                        "Sub-agent branch {Index} was cut off by the output token limit and the retry budget is spent.",
+                        run.Index);
+
+                    // The run ENDS here: the budget is spent, so neither a stall reminder nor an
+                    // interject may buy another call.
+                    run.EndsRun = true;
+                    return turn;
+                }
+
                 if (!HasPayload(turn))
                 {
-                    // Silent model: an ATTEMPT, not an answer. The turn leaves no trace in the
-                    // history - only budget is spent.
+                    // Silent model: an ATTEMPT, not an answer - the turn leaves no trace in the
+                    // history, only budget is spent.
                     Discard();
 
                     if (await TrySpendRetryAttemptAsync(run, failure: null).ConfigureAwait(false))
@@ -664,8 +673,7 @@ public sealed class AfSubAgentOrchestrator(
 
                 // Only a failure that can succeed on a repeat may spend the budget: a wrong API
                 // key or a rejected request answers identically ten times, and a non-LlmApiException
-                // is our own bug. Failing at once keeps the branch's tokens and time for the
-                // parent agent's fallback instead of burning them on a certain failure.
+                // is our own bug.
                 var retryable = ex is LlmApiException { IsRetryable: true };
 
                 var retry = false;
@@ -677,9 +685,8 @@ public sealed class AfSubAgentOrchestrator(
                     }
                     catch (OperationCanceledException)
                     {
-                        // Cancelled while waiting out the backoff (the pause gate or the countdown):
-                        // this catch block is OUTSIDE the OCE handler below, so the empty bubble has
-                        // to be taken back here.
+                        // Cancelled while waiting out the backoff: this catch block is OUTSIDE the
+                        // OCE handler below, so the empty bubble has to be taken back here.
                         if (!HasPayload(turn))
                             Discard();
                         throw;
@@ -688,12 +695,11 @@ public sealed class AfSubAgentOrchestrator(
 
                 if (!retry)
                 {
-                    // Terminal: a failure that cannot succeed on a repeat (a wrong API key, a
-                    // rejected request, a bug of ours) or the retry budget of the WHOLE run spent.
-                    // The outer catch records the branch failure. The bubble was added eagerly, so
-                    // an attempt that produced no payload has to be taken back - an empty assistant
-                    // turn is unusable context and a frozen bubble on screen. Tool calls of the
-                    // abandoned turn still need an answer, otherwise the wire history has
+                    // Terminal: a failure that cannot succeed on a repeat, or the retry budget of
+                    // the WHOLE run spent. The outer catch records the branch failure. An attempt
+                    // that produced no payload has to be taken back - an empty assistant turn is
+                    // unusable context and a frozen bubble on screen. Tool calls of the abandoned
+                    // turn still need an answer, otherwise the wire history has
                     // assistant(tool_calls) without results.
                     if (!HasPayload(turn))
                         Discard();
@@ -706,11 +712,10 @@ public sealed class AfSubAgentOrchestrator(
             catch (OperationCanceledException)
             {
                 // Cancelled before the first payload (the user's Cancel, the time limit, a root
-                // cancel): the bubble was added eagerly, so it has to be taken back explicitly.
-                // ProcessStreamAsync has already closed it in its own finally, which is why the
-                // run-level cleanup cannot recognise it any more - and an empty assistant turn is
-                // unusable context and a frozen bubble on screen. A turn that DID produce something
-                // stays: the partial answer is worth keeping, and the cleanup closes it.
+                // cancel): the bubble was added eagerly, so it has to be taken back explicitly -
+                // ProcessStreamAsync has already closed it in its own finally, so the run-level
+                // cleanup can no longer tell an abandoned empty bubble from a finished one. A turn
+                // that DID produce something stays: the partial answer is worth keeping.
                 if (!HasPayload(turn))
                     Discard();
 
@@ -720,9 +725,8 @@ public sealed class AfSubAgentOrchestrator(
     }
 
     /// <summary>
-    /// Drops a turn from the branch history: the session BY ID first (the mirror removal then
-    /// becomes a no-op for the session), then the UI copy. Reusing the object would duplicate its
-    /// content; keeping it would poison the next request.
+    /// Drops a turn from the branch history: the session BY ID first, then the UI copy. Reusing the
+    /// object would duplicate its content; keeping it would poison the next request.
     /// </summary>
     /// <param name="notify">
     /// False when the caller immediately adds a message of its own: two structural notifications on
@@ -738,6 +742,7 @@ public sealed class AfSubAgentOrchestrator(
 
     /// <summary>
     /// Handles a branch turn that ended the run with an answer too short to be a deliverable.
+    /// </summary>
     /// <returns>True when the loop must run another turn; false when the branch ends here.</returns>
     private bool TryNudgeStalledAnswer(BranchRun run, VisualChatMessage turn)
     {
@@ -775,8 +780,8 @@ public sealed class AfSubAgentOrchestrator(
 
         run.StallNudgesUsed++;
 
-        // The wording asks for the RESULT, not for padding: a bare "at least N characters" invites the model to fill the
-        // quota with words instead of answering.
+        // The wording asks for the RESULT, not for padding: a bare "at least N characters" invites
+        // the model to fill the quota with words instead of answering.
         var message = AddUserMessage(run.SubAgent,
             $"<sysem>You may be stuck in a loop of thought. Stop reasoning and give the final result of the task - at least {minChars} chars of concrete answer.</sysem>");
         message.IsInterject = false; // для UI невидимое сообщение
@@ -789,20 +794,17 @@ public sealed class AfSubAgentOrchestrator(
 
     /// <summary>
     /// Spends ONE attempt of the RUN-level budget and waits out the backoff with the badge armed.
-    /// <para>
-    /// A thrown failure and an empty answer draw from the SAME counter on purpose: the budget belongs
-    /// to the run, so a branch can never get N retries per turn.
-    /// </para>
+    /// A thrown failure, an empty answer and a truncated one draw from the SAME counter: the budget
+    /// belongs to the run, so a branch can never get N retries per turn.
     /// </summary>
-    /// <param name="failure">The exception that ended the attempt, or null for an empty answer.</param>
+    /// <param name="failure">The exception that ended the attempt, or null when it ended without one.</param>
+    /// <param name="reason">Log wording for an attempt that ended without an exception; null falls back to the empty-answer wording.</param>
     /// <returns>True to retry; false when the budget is gone (the caller decides how the branch ends).</returns>
-    private async Task<bool> TrySpendRetryAttemptAsync(BranchRun run, Exception? failure)
+    private async Task<bool> TrySpendRetryAttemptAsync(BranchRun run, Exception? failure, string? reason = null)
     {
         // Pause gate #3: BEFORE the attempt is spent. The turn loop's own gate sits at the loop
-        // head, which a RETRY never reaches - the retry re-enters the turn inside
-        // RunBranchTurnAsync - so a branch the user paused while its turn streamed went on to
-        // retry anyway: badge armed, backoff waited, next LLM call issued. "Pause" means "no
-        // further LLM call until resumed", and that has to hold on the retry path too.
+        // head, which a RETRY never reaches - so a branch paused while its turn streamed went on
+        // to retry anyway. "Pause" means "no further LLM call until resumed".
         await run.SubAgent.WaitIfPausedAsync(run.Token).ConfigureAwait(false);
 
         var attempt = ++run.RetriesUsed;
@@ -814,8 +816,8 @@ public sealed class AfSubAgentOrchestrator(
 
         if (failure is null)
             logger.LogWarning(
-                "Sub-agent branch {Index} attempt {Attempt}/{MaxAttempts} produced no output, retrying.",
-                run.Index, attempt, run.MaxRetries);
+                "Sub-agent branch {Index} attempt {Attempt}/{MaxAttempts} {Reason}, retrying.",
+                run.Index, attempt, run.MaxRetries, reason ?? "produced no output");
         else
             logger.LogWarning(failure,
                 "Sub-agent branch {Index} attempt {Attempt}/{MaxAttempts} failed, retrying.",
@@ -890,20 +892,14 @@ public sealed class AfSubAgentOrchestrator(
 
     /// <summary>
     /// Executes the tool calls of ONE branch turn through the existing approval/execution path.
-    /// <para>
-    /// Approvals are prepared EXACTLY ONCE for the whole batch: the method cancels every pending
-    /// gate and re-registers the ask_user waiters first, so a second call would drop decisions
-    /// the user already made.
-    /// </para>
-    /// <para>
-    /// A <c>switch_mode</c> call inside the batch changes the mode for the REST of the batch
-    /// (the handler receives ONE mode per call), so the batch is split at the switch and the
-    /// remainder runs under the NEW mode.
-    /// </para>
+    /// Approvals are prepared EXACTLY ONCE for the whole batch (the method cancels every pending
+    /// gate and re-registers the ask_user waiters first, so a second call would drop decisions the
+    /// user already made), and a <c>switch_mode</c> call splits the batch: the handler receives ONE
+    /// mode per call, so the remainder runs under the NEW mode.
     /// </summary>
     /// <returns>
-    /// True when the batch completed; false when it was cancelled or interrupted (the caller
-    /// must not start another LLM turn then).
+    /// True when the batch completed; false when it was cancelled or interrupted (the caller must
+    /// not start another LLM turn then).
     /// </returns>
     private async Task<bool> ExecuteBranchToolBatchAsync(BranchRun run, VisualChatMessage turn, List<ToolCall> calls)
     {
@@ -952,15 +948,13 @@ public sealed class AfSubAgentOrchestrator(
         }
         finally
         {
-            // Whatever interrupted the batch, EVERY call needs a Result: an
-            // assistant(tool_calls) turn without matching tool messages is a hard API 400 on
-            // the next turn (and the branch continues with tool results in its history).
+            // Whatever interrupted the batch, EVERY call needs a Result: an assistant(tool_calls)
+            // turn without matching tool messages is a hard API 400 on the next turn.
             //
-            // "Ran" means the execution clock was STAMPED. A call the user rejected, a tool that is
-            // not allowed in this mode and a call the batch never reached all end up with a Result
-            // too (the last group only after the fill below), so counting Results would report work
-            // that never happened. ask_user is the one exception: it answers from its waiter before
-            // any body runs and never earns a stamp.
+            // "Ran" means the execution clock was STAMPED. A rejected call, a tool not allowed in
+            // this mode and a call the batch never reached all end up with a Result too, so counting
+            // Results would report work that never happened. ask_user is the one exception: it
+            // answers from its waiter before any body runs and never earns a stamp.
             var executed = calls.Count(call =>
                 call.ExecutionStartedAtUtc is not null ||
                 (call.Function.Name == BasicEnum.AskUser && call.Result is { Success: true }));
@@ -976,16 +970,27 @@ public sealed class AfSubAgentOrchestrator(
 
     /// <summary>
     /// True when the turn carries payload (text, reasoning or tool calls) - i.e. it is an ANSWER.
-    /// Decides both whether the turn enters the branch history and whether it is retried.
-    /// <para>
-    /// Whitespace-only is nothing: `ConversationSession.IsEmptyAssistant` uses the same rule when it
-    /// filters the wire, so accepting such a turn would only mean dropping it from the next request.
-    /// </para>
+    /// Decides both whether the turn enters the branch history and whether it is retried. A turn
+    /// cut off by the output token limit carries payload and is still an ATTEMPT: the truncation
+    /// check runs BEFORE this one. Whitespace-only is nothing:
+    /// <c>ConversationSession.IsEmptyAssistant</c> uses the same rule when it filters the wire, so
+    /// accepting such a turn would only mean dropping it from the next request.
     /// </summary>
     private static bool HasPayload(VisualChatMessage message)
         => !string.IsNullOrWhiteSpace(message.Content)
            || !string.IsNullOrWhiteSpace(message.ReasoningContent)
            || message.ToolCalls is { Count: > 0 };
+
+    /// <summary>
+    /// Drops the tool calls of a turn that was cut off by the output token limit: their arguments
+    /// were truncated mid-JSON, so executing them would run a half-written call, and leaving
+    /// <c>assistant(tool_calls)</c> without matching results in the wire is a hard API 400.
+    /// </summary>
+    private static void DropTruncatedToolCalls(VisualChatMessage turn, CompletionsResult capture)
+    {
+        turn.ToolCalls = null;
+        capture.AccumulatedToolCalls = null;
+    }
 
     /// <summary>Ids of the user messages of the branch session (interject baseline).</summary>
     private static HashSet<string> UserMessageIds(ConversationSession session)
@@ -1088,28 +1093,18 @@ public sealed class AfSubAgentOrchestrator(
     }
 
     /// <summary>
-    /// The branch's ANSWER: the content of its last assistant message that carried any.
-    /// <para>
-    /// The last message IS the result - a branch that finished on its own ends on the text turn that
-    /// ended it, and a turn that produced nothing is never recorded in the history at all. The
-    /// exception is a branch CUT SHORT: both stop paths (iteration cap, token budget) fire at a turn
-    /// boundary, i.e. right after a tool-call turn, and a model that asked for tools without also
-    /// narrating them ends the run on a contentless message. Taking that one threw away the answer
-    /// the branch had already produced - and both stop paths are precisely the ones that add a note
-    /// saying the work may be incomplete, so the parent got "returned an empty response" next to it.
-    /// </para>
+    /// The branch's ANSWER: the content of its last assistant message that carried any, or
+    /// <see cref="EmptyResponse"/> when it never spoke.
     /// </summary>
     private static string LastAssistantContent(SubAgentMessage subAgent)
         => LastAnswer(subAgent) ?? EmptyResponse;
 
     /// <summary>
     /// Content of the branch's last assistant message that carried any, or null when it never spoke.
-    /// <para>
     /// The LAST message WITH content, not the last assistant message: a branch that answered and
     /// then issued a tool call ends on a contentless tool-call turn, and taking that one threw away
     /// the answer this helper exists to preserve. Both the report and the failure suffix read it, so
     /// there is one definition of "what the branch said".
-    /// </para>
     /// </summary>
     private static string? LastAnswer(SubAgentMessage subAgent)
         => subAgent.GetMessages()
@@ -1174,16 +1169,6 @@ public sealed class AfSubAgentOrchestrator(
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
-    private sealed class DelegateBatch
-    {
-        public SubAgentTaskDefinition[]? Tasks { get; set; }
-
-        // Legacy single-task shape
-        public SubAgentTaskDefinition? Task { get; set; }
-        public string? SystemPrompt { get; set; }
-        public string[]? AllowedTools { get; set; }
-    }
-
     /// <summary>
     /// Filters Agent-mode tools for a branch: category exclusions + optional whitelist.
     /// delegate_task INCLUDED while depth allows recursion (branch delegate tool runs this
@@ -1238,121 +1223,5 @@ public sealed class AfSubAgentOrchestrator(
             }
         };
         return self;
-    }
-
-    /// <summary>
-    /// Run-scoped state of ONE branch run: the pinned session, the branch's own tool list, its
-    /// tool handler and the RUN-level counters.
-    /// <para>
-    /// One instance is created per <see cref="RunBranchAsync"/> and shared by every turn. That
-    /// is the point: the retry counter belongs to the RUN, so a branch may burn its whole retry
-    /// budget across turns - it never gets N retries per turn (which would multiply the LLM
-    /// calls and the tokens counted against <c>MaxTokensPerSubAgent</c>). The compression notes
-    /// accumulated between the turns are reported to the parent agent once, with the answer.
-    /// </para>
-    /// </summary>
-    private sealed class BranchRun(
-        SubAgentTicket ticket,
-        ConversationSession session,
-        IReadOnlyList<Tool> tools,
-        Throttle uiThrottle,
-        CancellationToken token,
-        int maxRetries,
-        int iterationLimit,
-        int minAnswerChars)
-    {
-        private readonly List<string> _notes = [];
-
-        public SubAgentMessage SubAgent { get; } = ticket.SubAgent;
-
-        public ToolCallHandler Handler { get; } = ticket.Handler;
-
-        public ConversationSession Session { get; } = session;
-
-        /// <summary>Explicit tool list of this branch (never null - see RunBranchAsync).</summary>
-        public IReadOnlyList<Tool> Tools { get; } = tools;
-
-        /// <summary>Run token: fires on the branch time limit AND on root cancellation.</summary>
-        public CancellationToken Token { get; } = token;
-
-        /// <summary>Total attempts allowed for the WHOLE run (not per turn).</summary>
-        public int MaxRetries { get; } = maxRetries;
-
-        /// <summary>Turn cap of the run (<see cref="int.MaxValue"/> when unlimited).</summary>
-        public int IterationLimit { get; } = iterationLimit;
-
-        /// <summary>Minimum answer length of the run, in characters. 0 = disabled.</summary>
-        public int MinAnswerChars { get; } = minAnswerChars;
-
-        public int Index { get; } = ticket.Index;
-
-        /// <summary>Retry attempts consumed by the WHOLE run.</summary>
-        public int RetriesUsed;
-
-        /// <summary>Reminders sent for answers that were too short.</summary>
-        public int StallNudgesUsed;
-
-        /// <summary>Appends a note reported to the parent agent together with the answer.</summary>
-        public void AddNote(string note) => _notes.Add(note);
-
-        /// <summary>All notes as one text, prefixed so they never glue onto the answer.</summary>
-        public string NoteText => _notes.Count == 0 ? string.Empty : " " + string.Join(" ", _notes);
-
-        /// <summary>
-        /// Per-delta UI touch: marks the streaming message for render and reports the change
-        /// through the RUN-wide throttle (one subscriber notification per window for all
-        /// messages of all turns).
-        /// </summary>
-        public void Touch(VisualChatMessage message)
-        {
-            message.IsShouldRender = true;
-            uiThrottle.Notify();
-        }
-    }
-
-    /// <summary>
-    /// One delegated task bound to its UI message and tool handler.
-    /// Branch result/flags are published here as <see cref="RunBranchAsync"/> runs.
-    /// </summary>
-    private sealed class SubAgentTicket(int index, int depth, SubAgentTaskDefinition task,
-        SubAgentMessage subAgent, ToolCallHandler handler, SubAgentMessage? ownerSubAgent)
-    {
-        public int Index { get; } = index;
-
-        /// <summary>Nesting depth of this branch (0 = delegated by the main agent).</summary>
-        public int Depth { get; } = depth;
-
-        public SubAgentTaskDefinition Task { get; } = task;
-
-        public SubAgentMessage SubAgent { get; } = subAgent;
-
-        public ToolCallHandler Handler { get; } = handler;
-
-        /// <summary>
-        /// SubAgentMessage of the branch that created this batch ('owner').
-        /// Null for depth-0 batches (owned implicitly by the main chat). Bumping the owner
-        /// re-renders its SubAgentView, which (re)subscribes the nested ToolCallBlocks.
-        /// </summary>
-        public SubAgentMessage? OwnerSubAgent { get; } = ownerSubAgent;
-
-        /// <summary>Final branch answer text (timeout report / failure report included).</summary>
-        public volatile string? ResultText;
-
-        /// <summary>Failure message when the branch errored out.</summary>
-        public volatile string? ErrorMessage;
-
-        public bool Failed => ErrorMessage is not null;
-
-        /// <summary>Task header for multi-task result blocks.</summary>
-        public string ShortTask
-        {
-            get
-            {
-                var t = Task.Task?.Trim() ?? string.Empty;
-                var nl = t.IndexOf('\n');
-                var firstLine = nl > 0 ? t[..nl] : t;
-                return firstLine.Length > 60 ? firstLine[..60] + "..." : firstLine;
-            }
-        }
     }
 }

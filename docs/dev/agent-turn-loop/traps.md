@@ -2,8 +2,8 @@
 
 **Retry wraps one turn, never the run.** `HandleErrorAsync` (main) and the `catch` in
 `RunBranchTurnAsync` (branch) re-enter the same request with a fresh message; recursing into the run loop
-would start a second run whose token cancels the first. The branch routes BOTH failure kinds through
-`TrySpendRetryAttemptAsync` (exception, empty turn), so the run-level counter is the only source of truth.
+would start a second run whose token cancels the first. The branch routes ALL THREE failure kinds through
+`TrySpendRetryAttemptAsync` (exception, empty turn, truncated turn), so the run-level counter is the only source of truth.
 
 **A paused branch does not retry.** The pause gate sits at the loop HEAD, which a retry never reaches — a
 retry re-enters the turn inside `RunBranchTurnAsync` — so `TrySpendRetryAttemptAsync` carries TWO gates: one
@@ -36,6 +36,20 @@ run ended silently (main agent) or reported `(Sub-agent returned an empty respon
 payload. With the budget gone neither loop fabricates an answer: the branch reports the empty marker plus an
 attempt count, the main agent leaves a terminal technical note. A visible assistant bubble was tried and rejected
 — the model would read our diagnostic as its own last utterance.
+
+**A turn cut off by the output token limit is an ATTEMPT too.** `finish_reason: "length"` ends the
+stream normally and the turn HAS payload — a prefix of the answer — so `HasPayload` called it an answer
+and the branch handed half a sentence to its parent with the retry budget untouched. The branch now
+spends the same run-level budget on it, DISCARDS the prefix before the retry (the model would continue
+from a cut sentence), and drops the turn's tool calls: their arguments were cut mid-JSON, so executing
+them runs a half-written call and `assistant(tool_calls)` without matching results is a hard API 400.
+When the budget is gone the deciding turn KEEPS its text — unlike an empty attempt there is work to
+hand over — and a note says it is incomplete; a cut turn with no TEXT at all (a model that burned the
+completion budget on reasoning) is taken back and reported as `(No output after N attempt(s).)`. The
+run ENDS on that turn: the budget is spent, so neither a stall reminder nor an interject buys another
+call — an interject typed during the cut turn stays unanswered in the branch session. The main agent
+is deliberately unchanged: it keeps the partial answer and raises the `ErrorFinishByLength` toast
+([retry.md](../llm-transport/retry.md#a-truncated-turn-is-retried-too)).
 
 **A branch answer shorter than `MinAnswerChars` is a STALL, not an answer.** A model that loops inside its
 reasoning ends on a turn with NO text at all and the branch ended there — the parent received
