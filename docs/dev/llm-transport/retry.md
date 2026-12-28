@@ -4,7 +4,7 @@ Two implementations, same numbers:
 
 | Where | Budget | Delays |
 |-------|--------|--------|
-| `AIChat.HandleErrorAsync` (main agent, one turn) | `CommonOptions.MaxRetries`, default **10** | `RetryHandler.GetRetryDelay(attempt, statusCode)`: 2, 5, 10, then 20 s — or, on a **429**, 60 s × attempt with a 300 s ceiling |
+| `AiChat.HandleErrorAsync` (main agent, one turn) | `CommonOptions.MaxRetries`, default **10** | `RetryHandler.GetRetryDelay(attempt, statusCode)`: 2, 5, 10, then 20 s — or, on a **429**, 60 s × attempt with a 300 s ceiling |
 | `AfSubAgentOrchestrator.RunBranchTurnAsync` (one branch, whole run) | same setting | same |
 
 The status picks the schedule, so it must reach the handler: `HandleErrorAsync` passes `(ex as LlmApiException)?.StatusCode`, `TrySpendRetryAttemptAsync` passes `(failure as LlmApiException)?.StatusCode`; an empty turn has none and keeps the short table. `IRetryHandler.GetRetryDelay` takes it as an OPTIONAL parameter, `null` meaning what it meant before.
@@ -34,7 +34,7 @@ The policy above classifies EXCEPTIONS; a turn can fail without throwing. A prov
 
 | Loop | Before | Now |
 |------|--------|-----|
-| `AIChat.RunSingleTurnAsync` | the empty bubble was dropped and the method returned `null` — the run ended silently, the user's prompt stayed unanswered with no explanation | one attempt of the same budget; each retried attempt leaves a technical note (`1/3 in 0:02 — empty response`), the deciding attempt a terminal one |
+| `AiChat.RunSingleTurnAsync` | the empty bubble was dropped and the method returned `null` — the run ended silently, the user's prompt stayed unanswered with no explanation | one attempt of the same budget; each retried attempt leaves a technical note (`1/3 in 0:02 — empty response`), the deciding attempt a terminal one |
 | `AfSubAgentOrchestrator.RunBranchTurnAsync` | the turn never materialized, the loop saw "no tool calls" and broke out, the parent received `(Sub-agent returned an empty response.)` | the same `TrySpendRetryAttemptAsync` a thrown failure uses; when the budget is gone the branch ends `Completed` with the empty marker plus a `(No output after N attempt(s).)` note |
 
 Four properties are load-bearing:

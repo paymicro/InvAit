@@ -6,7 +6,7 @@ namespace UIBlazor.Tests.Services;
 /// <summary>
 /// Runs the REAL <see cref="ChatService"/> against a scripted gateway.
 /// <para>
-/// Why this exists: the turn loop moved to the caller, so the orchestrator and <c>AIChat</c>
+/// Why this exists: the turn loop moved to the caller, so the orchestrator and <c>AiChat</c>
 /// drive <see cref="ChatService.ProcessStreamAsync"/> themselves. A test stub that re-implements
 /// <c>ProcessStreamAsync</c> therefore tests its own copy of the production logic — the delta
 /// application order, the message close in <c>finally</c>, the timings, the empty-payload skip.

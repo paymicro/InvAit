@@ -1,7 +1,7 @@
 # IChatService
 
 The boundary between the UI/orchestration layer and the LLM stack. Two callers depend on it: the
-main agent (`AIChat`) and the sub-agent orchestrator (`AfSubAgentOrchestrator`).
+main agent (`AiChat`) and the sub-agent orchestrator (`AfSubAgentOrchestrator`).
 
 ## Members
 

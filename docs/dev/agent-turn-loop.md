@@ -1,7 +1,7 @@
 # Agent turn loop
 
 How one agent run is driven: who calls the LLM, what happens between calls, and why the loop is
-not inside the gateway. The loop lives in the CALLER — `AIChat.RunTurnsAsync` for the main agent,
+not inside the gateway. The loop lives in the CALLER — `AiChat.RunTurnsAsync` for the main agent,
 `AfSubAgentOrchestrator.RunBranchAsync` for a sub-agent branch — and every turn rebuilds its request
 from the session.
 

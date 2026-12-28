@@ -221,7 +221,7 @@ public class HeadlessMocker
                 Result = """
                             namespace UIBlazor.Components;
                             // just comment for open file
-                            public partial class AIChat : TestComponent
+                            public partial class AiChat : TestComponent
                             {
                                 private List<ChatMessage> Messages { get; set; } = [];
                             }
@@ -232,7 +232,7 @@ public class HeadlessMocker
                 Result = """
                             namespace UIBlazor.Components;
                             // just comment for read file
-                            public partial class AIChat : TestComponent
+                            public partial class AiChat : TestComponent
                             {
                                 private List<ChatMessage> Messages { get; set; } = [];
                             }

@@ -410,7 +410,7 @@ public class AfToolCallStreamingTests
     /// <summary>
     /// REAL turn-loop shape: each turn is a SEPARATE PumpAsync call (one HTTP request per
     /// turn) reusing the SAME capture across the run. Since the loop moved to the caller
-    /// (<c>AIChat.RunTurnsAsync</c> / <c>AfSubAgentOrchestrator.RunBranchAsync</c>) nothing
+    /// (<c>AiChat.RunTurnsAsync</c> / <c>AfSubAgentOrchestrator.RunBranchAsync</c>) nothing
     /// signals a turn boundary through Map at all, so the reset must happen in PumpAsync:
     /// the turn-2 estimate counts ONLY turn-2 chars, not turn-1 — without the reset the
     /// turn-2 badge duplicated the previous message's count.

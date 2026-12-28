@@ -29,6 +29,7 @@ heading text IS the anchor other documents point at.
 | [skills-and-rules.md](skills-and-rules.md) | How skills are discovered, why only their metadata is in the prompt, and where the rules and `agents.md` blocks come from | Skill discovery order or frontmatter, `SkillService` prompt formatting, `read_skill_content`, the rules or `agents.md` access in a host |
 | [output-limits.md](output-limits.md) | Which end of an over-long output is kept by which layer, why the two differ, and the authoritative numbers | A size cap on tool output: `DefaultOutputLimit`, `TruncateOutput`, `MaxFileLines`, `MaxContentLength`, `MAX_OUTPUT` |
 | [ui-components.md](ui-components.md) | The one multi-line input, the keydown contract it hands a consumer, and the scoped-CSS rule around it | `AutoGrowTextArea`, its scoped sheet, `KeyDownContext`, or a `::deep` rule aimed at it |
+| [chat-component.md](chat-component.md) | Which partial file of `AiChat` owns what, what the shared state is, and where a member belongs when it could fit two files | A partial file of `AiChat` or the owner of a member inside it |
 | [build-and-test.md](build-and-test.md) | One command that produces the VSIX, why `InvAit` needs MSBuild, how the suites and the integration gate are run, and how the test output is kept quiet | The build script, the restore rule, a test runner or filter flag, `IntegrationGate`, a CI job, or a test-output seam (`ConsoleUtils.Writer`, `ConsoleSeam`, `TestSetup`, `SilentJsRuntime`, `QuietMcpClientRegistry`) |
 
 ## Conventions

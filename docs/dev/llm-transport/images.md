@@ -6,7 +6,7 @@ A pasted screenshot rides the same request as the text, one owner per hop:
 |-----|-------|
 | Clipboard | `app.js` `initImagePaste(dotNetRef, elementId)` — a `paste` listener over `clipboardData.files`; image files become data URLs and cross into C# as `AddImageFromDataUrl` |
 | Input | `ImageToken : InputToken` (`MimeType`/`Base64`/`FileName`) in `AiChatInput._tokens` |
-| Send | `OutgoingMessage(Text, Images)` → `AIChat.SendMessageAsync(content, images)` — the interject path carries images too |
+| Send | `OutgoingMessage(Text, Images)` → `AiChat.SendMessageAsync(content, images)` — the interject path carries images too |
 | Session | `VisualChatMessage.Images` (`List<ChatImage>?`, persisted with the session, `WhenWritingNull`) |
 | Wire | `WireMessage.Images` ← `ConversationSession.PrepareMessages(..., includeImages: true)` |
 | Mapper | `AfMessageMapper.Map` → `ChatMessage` with `TextContent` + `DataContent(bytes, mime)` |

@@ -390,7 +390,7 @@ public class ConversationSession : BaseOptions
     /// <para>
     /// Older builds created an assistant message eagerly at every turn boundary and, when no
     /// payload arrived, left it in the history; both loops now REMOVE such a turn again (see
-    /// <c>AIChat.RunSingleTurnAsync</c> and <c>AfSubAgentOrchestrator.RunBranchTurnAsync</c>), so
+    /// <c>AiChat.RunSingleTurnAsync</c> and <c>AfSubAgentOrchestrator.RunBranchTurnAsync</c>), so
     /// nothing recreates them — but old sessions still carry them, and a reloaded session must
     /// neither render nor send such a bubble.
     /// </para>

@@ -94,7 +94,7 @@ internal sealed class AfDeltaMapper(ConversationSession targetSession, Completio
     /// A changed <c>MessageId</c> inside ONE HTTP response (non-streaming replay, Responses
     /// item ids, a final usage chunk) resets the per-message counters and re-bases the token
     /// estimate - but it is NOT a turn boundary for the caller: the turn cycle lives in
-    /// <c>AIChat</c>, one gateway call per turn.
+    /// <c>AiChat</c>, one gateway call per turn.
     /// </para>
     /// </summary>
     public ChatDelta? Map(ChatResponseUpdate update)

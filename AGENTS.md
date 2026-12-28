@@ -43,7 +43,7 @@ arrow above agrees on (`VsRequest`, `AppMode`, `ToolMetadata`, `Mcp*`, `FrameCod
 **The turn loop lives in the CALLER, not in a gateway.** `ChatService.GetTurnCompletionsAsync`
 streams exactly ONE LLM turn — it rebuilds the request from the session, resolves the tools of the
 session's CURRENT mode and makes one gateway call; it executes no tools. Orchestration belongs to
-`AIChat.RunTurnsAsync` (main agent) and `AfSubAgentOrchestrator.RunBranchAsync` (sub-agent branch),
+`AiChat.RunTurnsAsync` (main agent) and `AfSubAgentOrchestrator.RunBranchAsync` (sub-agent branch),
 which share one shape: check compression → build wire → stream one turn → collect tool calls →
 approve and execute → append results → repeat.
 

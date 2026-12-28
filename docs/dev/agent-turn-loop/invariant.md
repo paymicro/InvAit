@@ -19,7 +19,7 @@ Two callers, same shape:
 
 | Caller | Loop | Entry point |
 |--------|------|-------------|
-| Main agent | `AIChat.RunTurnsAsync` | user sends a message |
+| Main agent | `AiChat.RunTurnsAsync` | user sends a message |
 | Sub-agent branch | `AfSubAgentOrchestrator.RunBranchAsync` | `delegate_task` tool call |
 
 Each iteration:

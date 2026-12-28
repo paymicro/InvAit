@@ -288,7 +288,7 @@ public class ChatService(
     /// (content/reasoning appended, tool calls mirrored) and the message is ALWAYS closed
     /// (<c>IsStreaming = false</c> + final timings) - cancellation and failure included.
     /// <para>
-    /// The stream is ONE turn: the turn cycle belongs to the caller (<c>AIChat</c> /
+    /// The stream is ONE turn: the turn cycle belongs to the caller (<c>AiChat</c> /
     /// <c>AfSubAgentOrchestrator</c>), which calls the gateway once per turn and owns the
     /// per-turn message.
     /// </para>
