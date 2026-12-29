@@ -30,6 +30,21 @@ public class CommonOptions : BaseOptions
     public bool ShowMessageTimings { get; set => SetIfChanged(ref field, value); } = true;
 
     /// <summary>
+    /// Whether a tool call block opens EXPANDED regardless of its state.
+    /// <para>
+    /// The default is <c>false</c>: a call that already finished opens collapsed to its header
+    /// (icon, name, one-line summary), while a call that is still waiting for approval or running
+    /// opens expanded — the user has to see what he is approving. The result arriving never flips
+    /// the state, so a block the user opened stays open and one he closed stays closed.
+    /// </para>
+    /// <para>
+    /// <c>delegate_task</c> ignores this: its body is the sub-agent branches, which collapse
+    /// themselves when they finish.
+    /// </para>
+    /// </summary>
+    public bool ToolCallExpandedByDefault { get; set => SetIfChanged(ref field, value); }
+
+    /// <summary>
     /// Pins the transcript to the bottom ONCE, at the moment it becomes scrollable.
     /// <para>
     /// The bubbles opt out of native scroll anchoring (<c>.rz-chat-message { overflow-anchor: none }</c>),

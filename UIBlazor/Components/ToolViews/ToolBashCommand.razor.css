@@ -19,7 +19,7 @@
     margin: 0;
 }
 
-/* Перебиваем .tool-call-args pre из app.css: там white-space: pre-wrap и word-break: break-all,
+/* Перебиваем .tool-call-args pre из ToolCallBlock.razor.css: там white-space: pre-wrap и word-break: break-all,
    то есть ломается ПОСРЕДИ слова — для sh-скрипта это искажает текст, который пользователь
    утверждает. Свой скролл у pre нужен потому, что .tool-call-args обрезает всё выше 600 px
     (max-height + overflow-y: hidden) — команду нельзя прятать на гейте approval. */

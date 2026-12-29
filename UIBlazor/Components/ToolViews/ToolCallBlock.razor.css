@@ -1,0 +1,309 @@
+/*
+    ToolCallBlock — scoped styles (UIBlazor.styles.css).
+
+    Everything the tool call block draws lives here. It used to sit in app.css, where the
+    selectors had to spell out the whole path from `.tool-call-block` and could accidentally
+    reach ANOTHER component's markup (a second `.tool-call-block`-ish element got the look for
+    free, a rename in one place broke the other silently).
+
+    What `::deep` is for and what it is NOT for: a scoped sheet's attribute lands only on
+    elements THIS component writes. `Details` renders `.custom-details` / `.header` /
+    `.header-left`, `ToolCallDetails` renders the icon, the name and the summary, `RadzenButton`
+    renders the approve/reject buttons and `ToolTimeoutBadge` its badge — all of them are child
+    components, so the rule has to open with `::deep` after a local ancestor that carries the
+    attribute (`.tool-call-block` does: it is this component's root). Rules whose element IS in
+   this markup (the arguments box, the approval gate, the badge SLOT container — the badges
+   inside it are still the badge component's) stay plain.
+*/
+
+.tool-call-block {
+    border: var(--message-block-border-none);
+    border-radius: 8px;
+    margin: 0.8rem 0;
+    overflow: clip;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    transition: box-shadow 0.3s, border-color 0.3s;
+}
+
+/* Highlight animation when a tool call needs user action.
+   `.tool-call-highlight` is put on the root by scrollToToolCall (app.js); `.pending` is the
+   approval gate — this component's own markup, so the attribute is on the element itself. */
+.tool-call-highlight .pending {
+    border-color: var(--rz-warning) !important;
+    box-shadow: 0 0 0 3px rgba(var(--rz-warning-rgb), 0.3), 0 4px 12px rgba(0, 0, 0, 0.15) !important;
+    animation: tool-call-flash 0.8s ease-in-out 3;
+}
+
+@keyframes tool-call-flash {
+    0%, 100% {
+        background-color: var(--rz-base-800);
+    }
+
+    50% {
+        background-color: rgba(var(--rz-warning-rgb), 0.15);
+    }
+}
+
+/* The header is rendered by Details (HeaderTemplate), hence ::deep:
+   we override .header to keep the tool call's own look. */
+/* Direct child only (`.tool-call-block > Details`): a nested Details inside the body — the
+   result block — must keep its own look. */
+.tool-call-block > ::deep .custom-details {
+    margin-bottom: 0;
+    background: var(--rz-chat-background-color);
+}
+
+.tool-call-block > ::deep .custom-details.is-expanded {
+    border: var(--message-block-border);
+}
+
+.tool-call-block ::deep .custom-details .header {
+    background: var(--message-block-background-color);
+    color: var(--message-block-color);
+    /* Kept in BOTH states, collapsed included: the collapsed header used to drop it and was then
+       1px shorter than the expanded one — the same snap the shared rhythm below removes. */
+    border-bottom: 1px solid var(--rz-base-dark);
+    white-space: normal;
+    /* The message is a GRID (.rz-chat-message-text) with an implicit `auto` column, whose minimum
+       comes from the min-content of its contents. Inside such a track an ellipsis NEVER fires:
+       the nowrap summary/name set the track width, and .rz-chat-messages (overflow-y: auto) grew a
+       horizontal scrollbar instead of truncating the header. Size containment drops the header's
+       min-content contribution, so the track stays the width of the message and the ellipsis
+       below finally has a width to clip to.
+       Deliberately NOT minmax(0, 1fr) on the shared message grid: that would also start clipping
+       diffs, which today stretch the message and scroll inside .diff-block. */
+    contain: inline-size;
+}
+
+/* One rhythm for the header in BOTH states: collapsed is the header alone and expanded adds the
+   body, but the header itself must not grow — differing padding/font-size made opening a block
+   snap the header taller. */
+.tool-call-block > ::deep .custom-details > .header {
+    padding: 0.5rem;
+    font-size: 0.85rem;
+}
+
+/* The approval state must survive the collapse: a rejected call and an approved one used to look
+   identical once the body was hidden. The left border is the one channel the header already uses
+   for state (Details paints it with --rz-info). */
+.tool-call-block > ::deep .custom-details.pending > .header {
+    border-left-color: var(--rz-warning);
+}
+
+.tool-call-block > ::deep .custom-details.approved > .header {
+    border-left-color: var(--rz-success);
+}
+
+.tool-call-block > ::deep .custom-details.rejected > .header {
+    border-left-color: var(--rz-danger);
+}
+
+.tool-call-block ::deep .custom-details .header-left {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    min-width: 0;
+    flex: 1;
+}
+
+.tool-call-block ::deep .custom-details .header-left strong {
+    color: var(--rz-info-light);
+    font-weight: 600;
+}
+
+/* The tool glyph: fixed width so names line up across calls, muted so the NAME stays the anchor. */
+.tool-call-block ::deep .tool-call-icon {
+    width: 1.1rem;
+    flex: 0 0 auto;
+    text-align: center;
+    opacity: 0.75;
+}
+
+/* The name may SHRINK (flex-shrink 1) so a long one — an MCP name is
+   `mcp__{server}__{tool}` — ellipsises instead of overflowing the header. It does not GROW:
+   the summary below takes the free space, so the name keeps its natural width whenever it fits. */
+.tool-call-block ::deep .tool-call-name {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* The one-line summary of the arguments. It must never wrap: a long path list would turn the
+   collapsed header into a wall of text and push the badges out of the row.
+   basis 0, not auto: with `auto` the summary's own (nowrap) text is its starting size, the row
+   runs out of space and the NAME is the item that shrinks first — the anchor lost its width to the
+   decoration. From 0 the summary takes whatever is left and is the only thing that truncates. */
+.tool-call-block ::deep .tool-call-summary {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    opacity: 0.7;
+    font-size: 0.82rem;
+}
+
+.tool-call-block ::deep .custom-details .header-left .rz-badge {
+    margin-left: auto;
+    color: var(--rz-on-base);
+    opacity: 0.5;
+}
+
+/* The arguments box is this component's own markup. Its children are NOT: the text comes from
+   JsonArgsView / DiffView / ToolBashCommand / ToolCreateNewFile, so `pre` needs ::deep. */
+.tool-call-args {
+    padding: 0.6rem 0.8rem;
+    white-space: nowrap;
+    max-height: 600px;
+    overflow-y: hidden;
+    display: flex;
+    flex-direction: column;
+    color: var(--rz-on-base);
+}
+
+/* `pre` is NOT this component's element (JsonArgsView / DiffView / ToolBashCommand render the
+   text), so the rule needs ::deep — and `:where()` wraps the LEAF to keep the scope attribute
+   off the `pre` itself. That is load-bearing, twice over: a plain `::deep pre` puts the
+   attribute on the element (`... ::deep pre[scope]`, which matches nothing, because pre comes
+   from a child component), and a scoped `.tool-call-args[scope] pre` would tie with
+   ToolBashCommand's deliberate `.bash-command-view pre[scope]` while sitting LATER in the
+   bundle — beating the bash view's pre-wrap → pre switch and wrapping the command mid-word.
+   `:where()` drops the leaf from specificity, so the bash override wins as it did from app.css. */
+    .tool-call-args ::deep :where(pre) {
+        margin: 0;
+        font-size: 0.85rem;
+        color: var(--rz-base);
+        padding: 0;
+        white-space: pre-wrap;
+        word-break: break-all;
+    }
+
+/* Execution clock badge. The badge itself is ToolTimeoutBadge's markup, hence ::deep; the
+   `.rz-badge` qualification is what keeps these rules from restyling a badge that merely sits
+   inside a tool call for some other reason. */
+.tool-call-block ::deep .rz-badge.tool-timeout-badge {
+    opacity: 0.7;
+    color: var(--rz-on-base);
+}
+
+/* Deadline passed but the tool is still running: must stand out. */
+.tool-call-block ::deep .rz-badge.tool-timeout-expired {
+    opacity: 1;
+    font-weight: 600;
+}
+
+/* Finished: the badge reports the spent time. It no longer needs `margin-left: auto` — the
+   whole badge slot is right-aligned now that the clock lives in the header row. */
+.tool-call-block ::deep .rz-badge.tool-timeout-elapsed {
+    opacity: 0.85;
+}
+
+/* Status badges of the header row: the spinner and the execution clock that used to be a line
+   under the arguments. They live in the header because the block is COLLAPSED while the tool
+   runs — a countdown in a hidden body is a countdown nobody sees. The container is the block's
+   own markup, the badges inside it are ToolTimeoutBadge's, hence ::deep on the leaf rules above.
+   margin-left:auto keeps them on the right edge when the summary is absent (the summary itself
+   takes the free space when it is there). */
+.tool-call-block ::deep .tool-call-badges {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    margin-left: auto;
+    flex: 0 0 auto;
+}
+
+/* One right-aligned GROUP, not a spread: the generic `.header-left .rz-badge { margin-left: auto }`
+   rule above belongs to the result header and would push EVERY badge of this slot to the right
+   edge on its own. More specific on purpose (it must outrank that rule), hence the full path. */
+.tool-call-block ::deep .custom-details .header-left .tool-call-badges .rz-badge {
+    margin-left: 0;
+}
+
+.tool-call-block ::deep .tool-call-spinner {
+    color: var(--rz-base-300);
+    opacity: 0.8;
+}
+
+/* The failure mark next to the clock. The ONLY thing that tells a collapsed call its result was
+   bad: the ❌ prefix of ToolResult.DisplayName lives in the result header inside the body. */
+.tool-call-block ::deep .tool-call-failed {
+    color: var(--rz-danger);
+    margin: 0 0.25rem;
+}
+
+/* Tool Approval UI. The footer is the GATE only: it renders while the call is Pending, and the
+   approved/rejected state lives on the header's left border (.tool-call-details.approved /
+   .rejected) so it survives a collapse. The approved/rejected variants of this strip were an
+   empty coloured bar once the buttons were gone. */
+.tool-approval-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--rz-on-secondary);
+    background: var(--rz-secondary);
+    border-bottom: 4px inset var(--rz-primary-light);
+    margin: 0 !important;
+    animation: pulse-border 2s infinite;
+}
+
+.tool-approval-label {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--rz-primary-light);
+}
+
+.tool-approval-actions {
+    display: flex;
+}
+
+/* RadzenButton owns the element these classes land on — ::deep, like every other child markup. */
+.tool-call-block ::deep .tool-approve-btn,
+.tool-call-block ::deep .tool-reject-btn {
+    background: none;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.2s;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.1em !important;
+    min-width: 2em !important;
+    min-height: 2em !important;
+}
+
+.tool-call-block ::deep .tool-approve-btn {
+    color: var(--rz-success);
+}
+
+    .tool-call-block ::deep .tool-approve-btn:hover {
+        background: var(--rz-success);
+        color: white;
+    }
+
+.tool-call-block ::deep .tool-reject-btn {
+    background: var(--rz-danger-dark) !important;
+}
+
+    .tool-call-block ::deep .tool-reject-btn:hover {
+        background: var(--rz-danger-darker) !important;
+        color: white;
+    }
+
+@keyframes pulse-border {
+    0% {
+        box-shadow: 0 0 0 0 rgba(var(--rz-primary-rgb), 0.4);
+        border-color: var(--rz-primary-light);
+    }
+
+    70% {
+        box-shadow: 0 0 0 6px rgba(var(--rz-primary-rgb), 0);
+        border-color: var(--rz-primary);
+    }
+
+    100% {
+        box-shadow: 0 0 0 0 rgba(var(--rz-primary-rgb), 0);
+        border-color: var(--rz-primary-light);
+    }
+}

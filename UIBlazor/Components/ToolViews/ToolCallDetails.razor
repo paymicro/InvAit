@@ -1,0 +1,86 @@
+@*
+    ToolCallDetails renders ONE tool call as a collapsible block: a compact header (icon, tool name,
+    one-line summary of the arguments) over the full body the caller supplies.
+
+    It is a thin wrapper over <see cref="Details"/> on purpose: the collapse animation, the sticky
+    header and the pin-animation live there, and a second implementation of them would drift. What
+    this component adds is the HEADER SHAPE — the icon and the summary are what make a collapsed
+    call readable at a glance — plus the SCHEDULE of the expansion state.
+
+    Expansion is CONTROLLED here (Details.OnToggle + Expanded), because it now follows the call's
+    state (pending approval → open, everything else → collapsed) instead of being decided once.
+    The "was the user's own toggle the last word" rule lives in ToolCallBlock, which owns the call.
+
+    The body is NOT rendered lazily (Details' default RenderContentWhenCollapsed=true): a tool call
+    body holds the diff, the highlight caches and the ToolTimeoutBadge subscription, all of which
+    must survive a toggle. Compactness here is visual, not a DOM saving.
+*@
+
+<Details IsExpanded="Expanded"
+         OnToggle="@OnToggle"
+         class="@CssClass"
+         RenderContentWhenCollapsed="true">
+    <HeaderTemplate>
+        <i class="tool-call-icon @Icon" aria-hidden="true"></i>
+        <strong class="tool-call-name">@DisplayName</strong>
+        @if (!string.IsNullOrEmpty(Summary))
+        {
+            <span class="tool-call-summary" title="@Summary">@Summary</span>
+        }
+        @* Status badges belong to the HEADER, not to the body: a running call is collapsed, and a
+           countdown inside a hidden body is a countdown nobody sees. The slot is optional — an
+           inline call of the block (the naive usage) then looks exactly as before. *@
+        @if (HeaderBadges is not null)
+        {
+            <span class="tool-call-badges">
+                @HeaderBadges
+            </span>
+        }
+    </HeaderTemplate>
+    <ChildContent>
+        @ChildContent
+    </ChildContent>
+</Details>
+
+@code {
+    /// <summary>Localized tool name shown in the header.</summary>
+    [Parameter] public string DisplayName { get; set; } = string.Empty;
+
+    /// <summary>
+    /// FontAwesome class list of the tool, already resolved by the caller through
+    /// <see cref="ToolIcons"/> (tool override, else its category icon). Resolved there and not here
+    /// so this component stays free of the tool registry.
+    /// </summary>
+    [Parameter] public string Icon { get; set; } = ToolIcons.Fallback;
+
+    /// <summary>
+    /// One-line description of the arguments, built by <see cref="ToolCallSummary"/>. Empty is a
+    /// valid value: the header then shows the name alone.
+    /// </summary>
+    [Parameter] public string Summary { get; set; } = string.Empty;
+
+    /// <summary>Approval state class (<c>pending</c> / <c>approved</c> / <c>rejected</c>).</summary>
+    [Parameter] public string StatusClass { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The CURRENT expansion state, re-applied on every render (the switch to the controlled mode —
+    /// <see cref="Details.OnToggle"/> is always set here). When the caller wants the user's own
+    /// toggle to win over its own schedule, the caller is the one that remembers what it set last.
+    /// </summary>
+    [Parameter] public bool Expanded { get; set; }
+
+    /// <summary>User clicked the header. The caller decides what the new state is.</summary>
+    [Parameter] public Action<bool>? OnToggle { get; set; }
+
+    /// <summary>
+    /// Status badges drawn at the end of the header row (progress spinner, execution clock, cancel
+    /// button). Rendered in the header so they stay visible while the body is collapsed.
+    /// </summary>
+    [Parameter] public RenderFragment? HeaderBadges { get; set; }
+
+    [Parameter] public RenderFragment ChildContent { get; set; } = null!;
+
+    private string CssClass => string.IsNullOrEmpty(StatusClass)
+        ? "tool-call-details"
+        : $"tool-call-details {StatusClass}";
+}

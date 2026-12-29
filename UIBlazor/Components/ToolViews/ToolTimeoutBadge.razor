@@ -1,9 +1,10 @@
 ﻿@implements IDisposable
 
 @*
-    ToolTimeoutBadge renders the execution clock of a single tool call. It is rendered by the
-    result area of ToolCallBlock: in the progress line while the tool runs and in the result
-    block header once the result arrived.
+    ToolTimeoutBadge renders the execution clock of a single tool call. It is rendered in the HEADER
+    of ToolCallDetails (the block's HeaderBadges slot): the block is collapsed while the tool runs,
+    so the header is the only row that is always visible — the same badge covers the running
+    countdown and the measured duration once the tool finished.
 
     The clock itself does NOT live here: it is stamped on the ToolCall model by
     ToolCallHandler — ExecutionStartedAtUtc right before the tool body is invoked

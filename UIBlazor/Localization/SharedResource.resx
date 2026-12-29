@@ -444,6 +444,9 @@
   <data name="AutoScrollOnOverflow" xml:space="preserve">
     <value>Auto-scroll to bottom on overflow</value>
   </data>
+  <data name="ToolCallExpandedByDefault" xml:space="preserve">
+    <value>Always expand tool calls</value>
+  </data>
   <data name="Description" xml:space="preserve">
     <value>Description</value>
   </data>

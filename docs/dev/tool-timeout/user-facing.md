@@ -29,14 +29,14 @@ says how long is left, the limit when we kill.
 
 Both stamps ride the one `ToolCall.Changed` notification, which the owning `ToolCallBlock` also subscribes
 to: the clock is written outside the render cascade, and so is the result — a call finishing while a
-sibling waited for approval repainted only its badge, keeping its block on the progress line until the
-batch ended
+sibling waited for approval repainted only its badge, keeping its block on the «still running» branch
+until the batch ended
 ([cost-model.md](../render-performance/cost-model.md#message-level-notification-not-a-parent-re-render)).
 
 `delegate_task` is the one call not using `CommonOptions.ToolTimeoutMs`: `ToolCallBlock.BadgeTimeoutMs`
 passes `MaxExecutionTimePerSubAgent` — the branch has its own limit, and the delegating call's tool timeout
-would describe a clock nobody enforces. That value yields no countdown anywhere (no progress line for this
-tool; the result header only reports the measured duration), so a branch's remaining time is the
+would describe a clock nobody enforces. That value yields no countdown anywhere (no countdown badge for this
+tool; the header only reports the measured duration once it finished), so a branch's remaining time is the
 `SubAgentTimeBadge` in the branch header. The m:ss digits of both come from `Utils/ClockText`
 ([clocks.md](../render-performance/clocks.md#the-two-shared-clocks-and-the-three-badges-built-on-them)).
 

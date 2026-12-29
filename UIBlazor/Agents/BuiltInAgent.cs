@@ -11,6 +11,7 @@ public class BuiltInAgent(IVsBridge vsBridge, ISkillService skillService, IInter
         {
             Name = BuiltInToolEnum.ReadFiles,
             DisplayName = SharedResource.ToolReadFiles,
+            Icon = "fa-solid fa-file-lines",
             Category = ToolCategory.ReadFiles,
             NativeTool = BuiltInToolDefs.MapMethodToTool(nameof(BuiltInToolDefs.ReadFiles)),
             ExecuteAsync = (args, c) => vsBridge.ExecuteToolAsync(BuiltInToolEnum.ReadFiles, args, c)
@@ -19,6 +20,7 @@ public class BuiltInAgent(IVsBridge vsBridge, ISkillService skillService, IInter
         {
             Name = BuiltInToolEnum.ReadOpenFile,
             DisplayName = SharedResource.ToolReadOpenFile,
+            Icon = "fa-solid fa-file-circle-check",
             Category = ToolCategory.ReadFiles,
             NativeTool = BuiltInToolDefs.MapMethodToTool(nameof(BuiltInToolDefs.ReadOpenFile)),
             ExecuteAsync = (args, c) => vsBridge.ExecuteToolAsync(BuiltInToolEnum.ReadOpenFile, null, c)
@@ -27,6 +29,7 @@ public class BuiltInAgent(IVsBridge vsBridge, ISkillService skillService, IInter
         {
             Name = BuiltInToolEnum.CreateFile,
             DisplayName = SharedResource.ToolCreateFile,
+            Icon = "fa-solid fa-file-circle-plus",
             Category = ToolCategory.WriteFiles,
             NativeTool = BuiltInToolDefs.MapMethodToTool(nameof(BuiltInToolDefs.CreateFile)),
             ExecuteAsync = (args, c) => vsBridge.ExecuteToolAsync(BuiltInToolEnum.CreateFile, args, c)
@@ -35,6 +38,7 @@ public class BuiltInAgent(IVsBridge vsBridge, ISkillService skillService, IInter
         {
             Name = BuiltInToolEnum.EditFile,
             DisplayName = SharedResource.ToolEditFile,
+            Icon = "fa-solid fa-pen",
             Category = ToolCategory.WriteFiles,
             NativeTool = BuiltInToolDefs.MapMethodToTool(nameof(BuiltInToolDefs.EditFile)),
             ExecuteAsync = (args, c) => vsBridge.ExecuteToolAsync(BuiltInToolEnum.EditFile, args, c)
@@ -45,6 +49,7 @@ public class BuiltInAgent(IVsBridge vsBridge, ISkillService skillService, IInter
         {
             Name = BuiltInToolEnum.SearchFiles,
             DisplayName = SharedResource.ToolSearchFiles,
+            Icon = "fa-solid fa-folder-tree",
             Category = ToolCategory.ReadFiles,
             NativeTool = BuiltInToolDefs.MapMethodToTool(nameof(BuiltInToolDefs.SearchFiles)),
             ExecuteAsync = (args, c) => vsBridge.ExecuteToolAsync(BuiltInToolEnum.SearchFiles, args, c)
@@ -53,6 +58,7 @@ public class BuiltInAgent(IVsBridge vsBridge, ISkillService skillService, IInter
         {
             Name = BuiltInToolEnum.Grep,
             DisplayName = SharedResource.ToolGrepSearch,
+            Icon = "fa-solid fa-magnifying-glass-chart",
             Category = ToolCategory.ReadFiles,
             NativeTool = BuiltInToolDefs.MapMethodToTool(nameof(BuiltInToolDefs.Grep)),
             ExecuteAsync = (args, c) => vsBridge.ExecuteToolAsync(BuiltInToolEnum.Grep, args, c)
@@ -61,6 +67,7 @@ public class BuiltInAgent(IVsBridge vsBridge, ISkillService skillService, IInter
         {
             Name = BuiltInToolEnum.FindDeclarations,
             DisplayName = SharedResource.ToolFindDeclarations,
+            Icon = "fa-solid fa-sitemap",
             Category = ToolCategory.ReadFiles,
             NativeTool = BuiltInToolDefs.MapMethodToTool(nameof(BuiltInToolDefs.FindDeclarations)),
             ExecuteAsync = (args, c) => vsBridge.ExecuteToolAsync(BuiltInToolEnum.FindDeclarations, args, c)
@@ -69,6 +76,7 @@ public class BuiltInAgent(IVsBridge vsBridge, ISkillService skillService, IInter
         {
             Name = BuiltInToolEnum.FindReferences,
             DisplayName = SharedResource.ToolFindReferences,
+            Icon = "fa-solid fa-sitemap",
             Category = ToolCategory.ReadFiles,
             NativeTool = BuiltInToolDefs.MapMethodToTool(nameof(BuiltInToolDefs.FindReferences)),
             ExecuteAsync = (args, c) => vsBridge.ExecuteToolAsync(BuiltInToolEnum.FindReferences, args, c)
@@ -77,6 +85,7 @@ public class BuiltInAgent(IVsBridge vsBridge, ISkillService skillService, IInter
         {
             Name = BuiltInToolEnum.Dir,
             DisplayName = SharedResource.ToolDir,
+            Icon = "fa-solid fa-folder-open",
             Category = ToolCategory.ReadFiles,
             NativeTool = BuiltInToolDefs.MapMethodToTool(nameof(BuiltInToolDefs.Dir)),
             ExecuteAsync = (args, c) => vsBridge.ExecuteToolAsync(BuiltInToolEnum.Dir, args, c)
@@ -87,6 +96,7 @@ public class BuiltInAgent(IVsBridge vsBridge, ISkillService skillService, IInter
         {
             Name = BuiltInToolEnum.Build,
             DisplayName = SharedResource.ToolBuild,
+            Icon = "fa-solid fa-hammer",
             Category = ToolCategory.ReadFiles,
             NativeTool = BuiltInToolDefs.MapMethodToTool(nameof(BuiltInToolDefs.Build)),
             ExecuteAsync = (args, c) => vsBridge.ExecuteToolAsync(BuiltInToolEnum.Build, null, c)
@@ -95,6 +105,7 @@ public class BuiltInAgent(IVsBridge vsBridge, ISkillService skillService, IInter
         {
             Name = BuiltInToolEnum.RunTests,
             DisplayName = SharedResource.ToolRunTests,
+            Icon = "fa-solid fa-flask",
             Category = ToolCategory.ReadFiles,
             NativeTool = BuiltInToolDefs.MapMethodToTool(nameof(BuiltInToolDefs.RunTests)),
             ExecuteAsync = (args, c) => vsBridge.ExecuteToolAsync(BuiltInToolEnum.RunTests, args, c)
@@ -103,6 +114,7 @@ public class BuiltInAgent(IVsBridge vsBridge, ISkillService skillService, IInter
         {
             Name = BuiltInToolEnum.GetErrors,
             DisplayName = SharedResource.ToolGetErrors,
+            Icon = "fa-solid fa-triangle-exclamation",
             Category = ToolCategory.ReadFiles,
             NativeTool = BuiltInToolDefs.MapMethodToTool(nameof(BuiltInToolDefs.GetErrors)),
             ExecuteAsync = (args, c) => vsBridge.ExecuteToolAsync(BuiltInToolEnum.GetErrors, null, c)
@@ -111,6 +123,7 @@ public class BuiltInAgent(IVsBridge vsBridge, ISkillService skillService, IInter
         {
             Name = BuiltInToolEnum.GetProjectInfo,
             DisplayName = SharedResource.ToolGetProjectInfo,
+            Icon = "fa-solid fa-circle-info",
             Category = ToolCategory.ReadFiles,
             NativeTool = BuiltInToolDefs.MapMethodToTool(nameof(BuiltInToolDefs.GetProjectInfo)),
             ExecuteAsync = (args, c) => vsBridge.ExecuteToolAsync(BuiltInToolEnum.GetProjectInfo, args, c)
@@ -119,6 +132,7 @@ public class BuiltInAgent(IVsBridge vsBridge, ISkillService skillService, IInter
         {
             Name = BuiltInToolEnum.GetSolutionStructure,
             DisplayName = SharedResource.ToolGetSolutionStructure,
+            Icon = "fa-solid fa-diagram-project",
             Category = ToolCategory.ReadFiles,
             NativeTool = BuiltInToolDefs.MapMethodToTool(nameof(BuiltInToolDefs.GetSolutionStructure)),
             ExecuteAsync = (_, c) => GetSolutionStructureAsync(contextService, vsBridge, c)
@@ -146,6 +160,7 @@ public class BuiltInAgent(IVsBridge vsBridge, ISkillService skillService, IInter
         {
             Name = BuiltInToolEnum.GitStatus,
             DisplayName = SharedResource.ToolGitStatus,
+            Icon = "fa-solid fa-code-branch",
             Category = ToolCategory.ReadFiles,
             NativeTool = BuiltInToolDefs.MapMethodToTool(nameof(BuiltInToolDefs.GitStatus)),
             ExecuteAsync = (args, c) => vsBridge.ExecuteToolAsync(
@@ -155,6 +170,7 @@ public class BuiltInAgent(IVsBridge vsBridge, ISkillService skillService, IInter
         {
             Name = BuiltInToolEnum.GitLog,
             DisplayName = SharedResource.ToolGitLog,
+            Icon = "fa-solid fa-code-branch",
             Category = ToolCategory.ReadFiles,
             NativeTool = BuiltInToolDefs.MapMethodToTool(nameof(BuiltInToolDefs.GitLog)),
             ExecuteAsync = (args, c) => vsBridge.ExecuteToolAsync(
@@ -174,6 +190,7 @@ public class BuiltInAgent(IVsBridge vsBridge, ISkillService skillService, IInter
         {
             Name = BasicEnum.ReadSkillContent,
             DisplayName = SharedResource.ToolReadSkillContent,
+            Icon = "fa-solid fa-wand-magic-sparkles",
             Category = ToolCategory.ReadFiles,
             NativeTool = BuiltInToolDefs.MapMethodToTool(nameof(BuiltInToolDefs.ReadSkillContent)),
             ExecuteAsync = skillService.LoadSkillContentMarkDownAsync
@@ -192,6 +209,7 @@ public class BuiltInAgent(IVsBridge vsBridge, ISkillService skillService, IInter
         {
             Name = BasicEnum.AskUser,
             DisplayName = SharedResource.ToolAskUser,
+            Icon = "fa-solid fa-comments",
             Category = ToolCategory.ReadFiles,
             NativeTool = BuiltInToolDefs.MapMethodToTool(nameof(BuiltInToolDefs.AskUser)),
             ExecuteAsync = (args, c) => internalExecutor.ExecuteToolAsync(BasicEnum.AskUser, args, c)

@@ -20,6 +20,7 @@ public class CommonSettingsProvider(
     {
         Current.ToolTimeoutMs = ToolTimeout.DefaultCommandMs;
         Current.HttpTimeoutSec = 100;
+        Current.ToolCallExpandedByDefault = false;
         await SaveAsync();
     }
 }

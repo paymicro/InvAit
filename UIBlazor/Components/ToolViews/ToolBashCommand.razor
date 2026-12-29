@@ -1,19 +1,9 @@
 @inject IJSRuntime Js
 
-@if (!string.IsNullOrEmpty(Command) || !string.IsNullOrEmpty(Description))
+@if (!string.IsNullOrEmpty(Command))
 {
     <div class="bash-command-view">
-        @if (!string.IsNullOrEmpty(Description))
-        {
-            <div class="bash-command-description" data-bash-description>
-                <span class="bash-command-description-text">@Description</span>
-            </div>
-        }
-
-        @if (!string.IsNullOrEmpty(Command))
-        {
-            <pre><code id="@_blockId" class="hljs language-bash"></code></pre>
-        }
+        <pre><code id="@_blockId" class="hljs language-bash"></code></pre>
     </div>
 }
 
@@ -22,9 +12,6 @@
 
     /// <summary>Команда (сырой sh-скрипт), как её увидит шелл.</summary>
     internal string Command { get; private set; } = string.Empty;
-
-    /// <summary>Объяснение модели: что команда делает и зачем.</summary>
-    internal string Description { get; private set; } = string.Empty;
 
     private readonly string _blockId = $"bash-{Guid.NewGuid():N}";
     private ElementReference _copyButton;
@@ -39,7 +26,6 @@
     {
         var parsed = JsonUtils.DeserializePartialAnonymousType(Args, new { command = default(string), description = default(string) });
         Command = parsed.command ?? string.Empty;
-        Description = parsed.description?.Trim() ?? string.Empty;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

@@ -13,6 +13,14 @@ public class Tool
     public string DisplayName { get; init; } = string.Empty;
 
     /// <summary>
+    /// Icon of this tool, as a FontAwesome class list. An OVERRIDE of the category icon, not a
+    /// requirement: empty means "use <see cref="ToolIcons.CategoryIcon"/> of
+    /// <see cref="Category"/>". Set it only where the tool is meaningfully different from its
+    /// siblings — <c>read_files</c> and <c>build</c> share a category but not a glyph.
+    /// </summary>
+    public string Icon { get; init; } = string.Empty;
+
+    /// <summary>
     /// Used for native tools_calling
     /// </summary>
     public required NativeToolDefinition NativeTool { get; init; } = null!;

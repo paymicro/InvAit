@@ -13,13 +13,35 @@
 *@
 
 <div class="tool-call-block" data-tool="@ToolCall.Function.Name" data-toolcall-id="@ToolCall.Id">
-    @* Весь блок сворачивается через Details; заголовок повторяет прежний .tool-call-header
-       (стиль задается в app.css через переопределение .header). IsExpanded — только начальное
-       состояние (true), внутреннее состояние Details переживает перерендеры родителя. *@
-    <Details IsExpanded="true" class="@($"tool-call-details {StatusClass}")">
-        <HeaderTemplate>
-            <strong>@DisplayName</strong>
-        </HeaderTemplate>
+    @* The whole block collapses through ToolCallDetails (a Details wrapper): the header carries the
+       tool icon, its name, a one-line summary of the arguments and the status badges, so a collapsed
+       call still says what it did and whether it is running. Expansion is CONTROLLED (see
+       IsExpanded / OnExpansionToggled): it follows the call's state until the user takes over. *@
+    <ToolCallDetails DisplayName="@DisplayName"
+                     Icon="@Icon"
+                     Summary="@Summary"
+                     StatusClass="@StatusClass"
+                     Expanded="@IsExpanded"
+                     OnToggle="@OnExpansionToggled">
+        <HeaderBadges>
+            @* The line that used to sit in the BODY: a running block is now collapsed, and a
+               countdown inside a hidden body is a countdown nobody sees. *@
+            @if (ShowProgressSpinner)
+            {
+                <i class="fa-regular fa-hourglass fa-spin tool-call-spinner"></i>
+            }
+            @if (ShowClock)
+            {
+                <ToolTimeoutBadge ToolCall="ToolCall" TimeoutMs="@BadgeTimeoutMs" />
+            }
+            @* The failure marker: a collapsed call gives no other sign that the result came back
+               bad — the ✅/❌ prefix of ToolResult.DisplayName is inside the body, on the nested
+               result header. Success renders nothing, so a normal header stays clean. *@
+            @if (ShowFailureMark)
+            {
+                <i class="fa-solid fa-circle-xmark tool-call-failed" title="@SharedResource.Error"></i>
+            }
+        </HeaderBadges>
         <ChildContent>
 
         @if (HasArguments())
@@ -86,22 +108,6 @@
 
         @if (ToolCall.Function.Name != BasicEnum.AskUser)
         {
-            <div class="tool-approval-footer @StatusClass">
-                @if (ToolCall.ApprovalStatus == ToolApprovalStatus.Pending)
-                {
-                    <div class="tool-approval-label"><i class="rz-icon-notification rz-ml-2"></i>@SharedResource.ApproveRequired</div>
-                    <div>
-                        <i class="fa-solid fa-exclamation fa-bounce" style="--fa-animation-delay: 0.1s;"></i>
-                        <i class="fa-solid fa-exclamation-triangle fa-bounce" style="font-size:larger"></i>
-                        <i class="fa-solid fa-exclamation fa-bounce" style="--fa-animation-delay: 0.1s;"></i>
-                    </div>
-                    <div class="tool-approval-actions">
-                        <RadzenButton Icon="check" class="tool-approve-btn rz-m-2" Click="@(async () => await OnApproval.InvokeAsync((ToolCall.Id, true)))" />
-                        <RadzenButton Icon="close" class="tool-reject-btn rz-m-2" Click="@(async () => await OnApproval.InvokeAsync((ToolCall.Id, false)))" />
-                    </div>
-                }
-            </div>
-
             @* Sub-agent views: one per delegated task *@
             @if (ToolCall.Function.Name == BuiltInToolEnum.DelegateTask && _subAgents is { Count: > 0 })
             {
@@ -110,17 +116,7 @@
                     <SubAgentView SubAgent="@subAgent" />
                 }
             }
-            else if (ToolCall.Result is null)
-            {
-                if (ToolCall.Function.Name != BuiltInToolEnum.DelegateTask && ToolCall.ApprovalStatus != ToolApprovalStatus.Pending)
-                {
-                    <div class="tool-call-progress @StatusClass">
-                        <i class="fa-regular fa-hourglass fa-spin"></i>
-                        <ToolTimeoutBadge ToolCall="ToolCall" TimeoutMs="@BadgeTimeoutMs" />
-                    </div>
-                }
-            }
-            else
+            else if (ToolCall.Result is not null)
             {
                 <Details>
                     <HeaderTemplate>
@@ -138,9 +134,8 @@
                                 ~@ToolCall.Tokens tokens
                             </RadzenBadge>
                         </Tooltip>
-                        <ToolTimeoutBadge ToolCall="ToolCall" TimeoutMs="@BadgeTimeoutMs" />
                     </HeaderTemplate>
-                    
+
                     <ChildContent>
                         @* Intentionally using <pre> instead of <MarkdownBlock> here.
                            Tool results are typically plain text (file contents, command output, JSON),
@@ -154,7 +149,30 @@
             }
         }
         </ChildContent>
-    </Details>
+    </ToolCallDetails>
+
+    @* The approval gate lives OUTSIDE the collapsible body on purpose: the buttons must stay
+       reachable while the block is collapsed. A pending call opens expanded anyway, but a user who
+       collapses it must not lose the only way to answer it.
+       Rendered ONLY while Pending: the footer used to be an always-present strip whose approved /
+       rejected variants were an empty coloured bar. Outside the body that bar would sit under
+       EVERY collapsed block, so the state moved to the header's left border instead
+       (.tool-call-details.pending/.approved/.rejected) and the footer is now just the gate. *@
+    @if (ToolCall.Function.Name != BasicEnum.AskUser && ToolCall.ApprovalStatus == ToolApprovalStatus.Pending)
+    {
+        <div class="tool-approval-footer @StatusClass">
+            <div class="tool-approval-label"><i class="rz-icon-notification rz-ml-2"></i>@SharedResource.ApproveRequired</div>
+            <div>
+                <i class="fa-solid fa-exclamation fa-bounce" style="--fa-animation-delay: 0.1s;"></i>
+                <i class="fa-solid fa-exclamation-triangle fa-bounce" style="font-size:larger"></i>
+                <i class="fa-solid fa-exclamation fa-bounce" style="--fa-animation-delay: 0.1s;"></i>
+            </div>
+            <div class="tool-approval-actions">
+                <RadzenButton Icon="check" class="tool-approve-btn rz-m-2" Click="@(async () => await OnApproval.InvokeAsync((ToolCall.Id, true)))" />
+                <RadzenButton Icon="close" class="tool-reject-btn rz-m-2" Click="@(async () => await OnApproval.InvokeAsync((ToolCall.Id, false)))" />
+            </div>
+        </div>
+    }
 </div>
 
 @code {
@@ -196,6 +214,11 @@
     /// </summary>
     protected override bool HasChanges()
     {
+        // View-only state outranks the model: a header the user just toggled must render on THIS
+        // cascade, regardless of what the call is doing.
+        if (_viewStateChanged)
+            return true;
+
         var status = (int)ToolCall.ApprovalStatus;
         var count = ToolCall.SubAgents?.Count ?? 0;
         // The RESULT INSTANCE, not "is there a result": `ToolCall.Result` is an init-only payload, so
@@ -231,6 +254,7 @@
 
     protected override void OnRendered()
     {
+        _viewStateChanged = false;
         _lastApprovalStatus = (int)ToolCall.ApprovalStatus;
         _lastSubAgentCount = ToolCall.SubAgents?.Count ?? 0;
         _lastResult = ToolCall.Result;
@@ -253,9 +277,9 @@
     /// <para>
     /// Why the second one is load-bearing: the handler writes the results from the batch loop and
     /// the parent renders only when the WHOLE batch is done, so a call that finished while a
-    /// sibling waited for approval had no render at all — the block stayed on the progress line
-    /// (the <c>Result is null</c> branch) while the badge inside it already showed the measured
-    /// time, and the result appeared only after the sibling was approved.
+    /// sibling waited for approval had no render at all — the block stayed on the «still running»
+    /// branch (the spinner and the countdown in its header) while the badge already showed the
+    /// measured time, and the result appeared only after the sibling was approved.
     /// </para>
     /// <para>
     /// Re-keyed on every ToolCall parameter change: an owner-bump cascade may be skipped
@@ -299,6 +323,120 @@
         });
 
     private string DisplayName => ToolManager.GetTool(ToolCall.Function.Name)?.DisplayName ?? ToolCall.Function.Name;
+
+    /// <summary>
+    /// Icon of the call: the tool's own override when it has one, its category icon otherwise
+    /// (<see cref="ToolIcons"/>). An unregistered name — a removed MCP server, a session written by
+    /// an older build — falls back to the gear instead of rendering a blank header.
+    /// </summary>
+    private string Icon => ToolIcons.ForTool(ToolManager.GetTool(ToolCall.Function.Name));
+
+    /// <summary>
+    /// One-line description of the arguments for the collapsed header, built from the arguments
+    /// document the block ALREADY parsed for its own argument reads — a second full parse of a
+    /// 100 KB <c>content</c> per streamed chunk just to build a header line is pure waste.
+    /// <para>
+    /// The cache is keyed by the arguments STRING INSTANCE (every chunk assigns a new one), so a
+    /// render triggered by something else — a result, an approval, a sub-agent attach — reuses the
+    /// summary instead of rebuilding it.
+    /// </para>
+    /// </summary>
+    private string Summary
+    {
+        get
+        {
+            var args = ToolCall.Function.Arguments;
+            if (_summarySource is not null && ReferenceEquals(_summarySource, args))
+                return _summary;
+
+            _summarySource = args;
+            _summary = ArgsDocument(args) is { } document
+                ? ToolCallSummary.Build(ToolCall.Function.Name, document.RootElement)
+                : string.Empty;
+            return _summary;
+        }
+    }
+
+    private string? _summarySource;
+    private string _summary = string.Empty;
+
+    /// <summary>
+    /// The expansion state of the block. It FOLLOWS THE CALL while the user has not touched the
+    /// header (streaming, running and finished calls all stay collapsed to their compact header;
+    /// only an approval wait opens, because the user has to see what he is approving) and obeys the
+    /// user from the first click on — a block he opened is not closed under him when the approval
+    /// resolves or the result lands.
+    /// <list type="bullet">
+    /// <item><c>delegate_task</c> always opens: its body is the sub-agent branches, which collapse
+    /// themselves on finish.</item>
+    /// <item>The <c>ToolCallExpandedByDefault</c> setting opens everything (the old behaviour).</item>
+    /// <item>A call awaiting approval opens — the user has to see what he is approving.</item>
+    /// <item>Everything else (arguments still streaming, running, finished) is collapsed: the
+    /// header carries the summary AND the status badges, so a collapsed block still says what it
+    /// did and whether it is still working.</item>
+    /// </list>
+    /// </summary>
+    private bool IsExpanded => _userExpanded ?? FollowsTheCall;
+
+    private bool FollowsTheCall
+        => ToolCall.Function.Name == BuiltInToolEnum.DelegateTask
+           || CommonSettingsProvider.Current.ToolCallExpandedByDefault
+           || ToolCall.ApprovalStatus == ToolApprovalStatus.Pending;
+
+    /// <summary>
+    /// The user's own verdict, set on the first header click and never overridden afterwards. A
+    /// <c>bool?</c> and not a <c>bool</c>: before the click the state belongs to the call, and
+    /// "collapsed by the model" must stay distinguishable from "collapsed by the user" — the
+    /// former has to open when the call reaches the approval gate, the latter must not.
+    /// </summary>
+    private bool? _userExpanded;
+
+    private void OnExpansionToggled(bool expanded)
+    {
+        _userExpanded = expanded;
+        // A view-only change: the call itself did not move, so HasChanges() would veto the render
+        // (and the throttle would defer it) — the flag lets this render through immediately.
+        _viewStateChanged = true;
+        StateHasChanged();
+    }
+
+    /// <summary>True when a view-only state (the header toggle) changed since the last render.</summary>
+    private bool _viewStateChanged;
+
+    /// <summary>
+    /// The hourglass of the removed progress line: a call that is approved (or waiting in the batch
+    /// queue) and has no result yet. Rendered in the HEADER — the block is collapsed while the
+    /// tool runs, and a spinner inside a hidden body is a spinner nobody sees.
+    /// </summary>
+    private bool ShowProgressSpinner
+        => ToolCall.Function.Name != BasicEnum.AskUser
+           && ToolCall.Function.Name != BuiltInToolEnum.DelegateTask
+           && ToolCall.Result is null
+           && ToolCall.ApprovalStatus != ToolApprovalStatus.Pending;
+
+    /// <summary>
+    /// The execution clock lives in the header for the whole life of the call: it shows the
+    /// countdown while the tool runs and the measured duration once it finished (the badge itself
+    /// decides which, see ToolTimeoutBadge). Two exceptions:
+    /// <list type="bullet">
+    /// <item><c>ask_user</c> has no execution clock at all.</item>
+    /// <item>A RUNNING <c>delegate_task</c> has no countdown: its limit is per branch
+    /// (<c>MaxExecutionTimePerSubAgent</c>) and the branch shows its own remaining time in
+    /// <c>SubAgentTimeBadge</c>, so a countdown on the delegating call would describe a clock for the
+    /// whole batch that nobody enforces. Once it finishes, the measured duration is reported here
+    /// like for every other tool.</item>
+    /// </list>
+    /// </summary>
+    private bool ShowClock
+        => ToolCall.Function.Name != BasicEnum.AskUser
+           && (ToolCall.Function.Name != BuiltInToolEnum.DelegateTask || ToolCall.Result is not null);
+
+    /// <summary>
+    /// The result came back FAILED. Only the failure is marked: a success needs no badge, the
+    /// absence of the mark is the good news. A pending call has no result yet and therefore never
+    /// shows it.
+    /// </summary>
+    private bool ShowFailureMark => ToolCall.Result is { Success: false };
 
     /// <summary>True when <c>edits</c> is present but is not a JSON array, so no diff can be built.</summary>
     private bool HasUnusableEdits()
@@ -380,27 +518,7 @@
     /// </para>
     /// </summary>
     private static JsonElement? ReadProperty(JsonElement element, string name)
-    {
-        if (element.ValueKind != JsonValueKind.Object)
-        {
-            return null;
-        }
-
-        if (element.TryGetProperty(name, out var exact))
-        {
-            return exact;
-        }
-
-        foreach (var property in element.EnumerateObject())
-        {
-            if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
-            {
-                return property.Value;
-            }
-        }
-
-        return null;
-    }
+        => element.TryGetPropertyIgnoreCase(name, out var value) ? value : null;
 
     /// <summary>
     /// Reads one top-level argument from the call's raw JSON without deserializing the whole payload.
@@ -429,6 +547,17 @@
 
     private JsonDocument? ArgsDocument(string json)
     {
+        // A null/blank payload is not a parse failure: `JsonDocument.Parse(null)` throws
+        // ArgumentNullException, which the JsonException arm below does NOT catch. The header
+        // summary reads this document on EVERY render (including a collapsed block that never
+        // parsed arguments before), so a call whose arguments never arrived would take the whole
+        // block down instead of rendering an empty header.
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            ResetArgsDocument();
+            return null;
+        }
+
         if (_argsDocument is not null && ReferenceEquals(_argsSource, json))
         {
             return _argsDocument;

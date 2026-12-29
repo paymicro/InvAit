@@ -76,7 +76,7 @@ Three tools are not decided by their category alone:
 |-------|------|-------|
 | the name | `Shared/Contracts/BuiltInToolEnum.cs`, or `BasicEnum.cs` for a UI-only action | `const string` |
 | the schema | `UIBlazor/Agents/BuiltInToolDefs.cs` | `MapMethodToTool` reflects the method: `[DisplayName]` is the wire name, `[Description]` the text, `MapTypeToProperty` the types. Every parameter lands in `required` (`strict: true`); an optional one gets a `["type","null"]` union, never an omission |
-| the Tool object | `UIBlazor/Agents/BuiltInAgent.cs` | `Tools` holds `Name`, `Category`, `NativeTool` (from `MapMethodToTool`) and `ExecuteAsync` |
+| the Tool object | `UIBlazor/Agents/BuiltInAgent.cs` | `Tools` holds `Name`, `Category`, `NativeTool` (from `MapMethodToTool`), `ExecuteAsync` and an optional `Icon` — an OVERRIDE of the category icon, empty meaning "use the category's" ([tool-call-view.md](tool-call-view.md)) |
 | the implementation | one switch per host | below |
 
 Each host implements the tool in its own switch, with no shared code:
@@ -94,7 +94,8 @@ Known gap of that shape: `git_diff` is in `BuiltInToolEnum` and in both host swi
 1. Add the name to `BuiltInToolEnum.cs` (or `BasicEnum.cs` for a UI-only action).
 2. Add a method to `BuiltInToolDefs.cs` with `[DisplayName]` and `[Description]` — its parameters
    are the schema.
-3. Add a `Tool` to `BuiltInAgent.cs` with `Category`, `NativeTool` and `ExecuteAsync`.
+3. Add a `Tool` to `BuiltInAgent.cs` with `Category`, `NativeTool` and `ExecuteAsync`. Set `Icon`
+   only when the tool's glyph must differ from its category's — the category icon is the default.
 4. Implement it in each host switch that must support it (VS, VS Code, standalone), or in
    `InternalExecutor` for a UI-only tool.
 

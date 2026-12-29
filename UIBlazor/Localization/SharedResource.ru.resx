@@ -444,6 +444,9 @@
   <data name="AutoScrollOnOverflow" xml:space="preserve">
     <value>Прокручивать вниз при появлении прокрутки</value>
   </data>
+  <data name="ToolCallExpandedByDefault" xml:space="preserve">
+    <value>Всегда разворачивать вызовы инструментов</value>
+  </data>
   <data name="Description" xml:space="preserve">
     <value>Описание</value>
   </data>

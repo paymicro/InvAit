@@ -1843,6 +1843,15 @@ namespace UIBlazor.Localization {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Always expand tool calls.
+        /// </summary>
+        public static string ToolCallExpandedByDefault {
+            get {
+                return ResourceManager.GetString("ToolCallExpandedByDefault", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to Tool calls.
         /// </summary>
         public static string ToolCalls {

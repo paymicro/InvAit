@@ -62,16 +62,4 @@ public class ToolBashCommandTests : BunitContext
         // Assert
         Assert.Throws<ElementNotFoundException>(() => cut.Find(".bash-command-view"));
     }
-
-    [Fact]
-    public void ShouldRenderDescriptionOnly_WhileCommandStillStreaming()
-    {
-        // Arrange - JSON ещё не закрыт: команды нет, описание уже пришло
-        var cut = Render<ToolBashCommand>(parameters => parameters
-            .Add(p => p.Args, """{"description":"Показывает файлы","command":"""));
-
-        // Assert
-        Assert.NotNull(cut.Find("[data-bash-description]"));
-        Assert.Throws<ElementNotFoundException>(() => cut.Find("pre code"));
-    }
 }

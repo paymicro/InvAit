@@ -33,22 +33,37 @@ public static class JsonUtils
             return anonymousTypeObject;
         }
 
-        // Чиним JSON, делая его валидным для стандартного сериализатора
-        var sb = new StringBuilder(partialJson.Length + 32);
-        sb.Append(partialJson);
-
-        RepairJson(sb);
-
         try
         {
             // Используем стандартный метод восстановления для анонимных типов
-            var repairedJson = sb.ToString();
+            var repairedJson = RepairPartial(partialJson);
             return JsonSerializer.Deserialize<T>(repairedJson, _jsonOptions) ?? anonymousTypeObject;
         }
         catch (JsonException)
         {
             return anonymousTypeObject;
         }
+    }
+
+    /// <summary>
+    /// The repaired form of a PARTIAL JSON payload — the same repair
+    /// <see cref="DeserializePartialAnonymousType"/> applies, exposed for callers that want a
+    /// <see cref="JsonDocument"/> instead of a deserialized object.
+    /// <para>
+    /// It exists so a caller that reads several fields of the same payload parses it ONCE: the
+    /// dictionary route materialises every value as a <see cref="JsonElement"/> anyway, so going
+    /// through it to reach a <see cref="JsonDocument"/> would pay for two full parses of a 100 KB
+    /// payload per streamed chunk.
+    /// </para>
+    /// </summary>
+    public static string RepairPartial(string partialJson)
+    {
+        var sb = new StringBuilder(partialJson.Length + 32);
+        sb.Append(partialJson);
+
+        RepairJson(sb);
+
+        return sb.ToString();
     }
 
     /// <summary>
@@ -254,6 +269,38 @@ public static class JsonUtils
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// Property of a JSON object by name, case-insensitively on the second pass.
+    /// <para>
+    /// The second pass is load-bearing, not politeness: the arguments are re-serialised from the
+    /// model's OWN spelling, so a provider sending <c>FilePath</c> where the schema says
+    /// <c>filePath</c> would otherwise read as "the argument was not sent" — the diff rendered with
+    /// its path while the header showed the edit count alone, and the two readers of the same
+    /// payload disagreed.
+    /// </para>
+    /// </summary>
+    public static bool TryGetPropertyIgnoreCase(this JsonElement element, string name, out JsonElement value)
+    {
+        value = default;
+
+        if (element.ValueKind != JsonValueKind.Object)
+            return false;
+
+        if (element.TryGetProperty(name, out value))
+            return true;
+
+        foreach (var property in element.EnumerateObject())
+        {
+            if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                value = property.Value;
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void RepairJson(StringBuilder sb)
